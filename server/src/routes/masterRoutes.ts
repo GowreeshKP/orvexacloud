@@ -408,11 +408,8 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
       return
     }
 
-    let accessLinks: {
-      storefrontUrl: string
-      ownerLoginUrl: string
-      passwordLink: { url: string; expiresAt: Date } | null
-    } | null = null
+    let accessLinks: WelcomeAccessLinks | null = null
+    let welcomeEmailSent = false
 
     // If approved, automatically provision new tenant in Master DB and create dedicated client folder
     if (status === 'approved') {
@@ -466,6 +463,7 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
       })
       await newTenant.save()
 
+      let initialPassword: string | undefined
       // Automatically create dedicated store folder & isolated database config file
       try {
         const provisionResult = await provisionTenantFolders({
@@ -477,6 +475,7 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
           description: updated.channel === 'website' ? '' : updated.description,
           plan,
         })
+        initialPassword = provisionResult.initialPassword
         // Persist hashed password to the tenant record
         if (provisionResult.passwordHash) {
           const Tenant2 = getTenantModel(masterDb)
@@ -503,19 +502,28 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
       const slug = updated.requestedSubdomain
       accessLinks = {
         storefrontUrl: `https://${PLATFORM_ROOT_DOMAIN}/${slug}`,
+        dashboardUrl: `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${slug}`,
         // Private owner key on the app host; dashboard is app.orvexacloud.in/dashboard/{slug}.
         ownerLoginUrl: ownerKey
           ? ownerLoginUrl(ownerKey, appBase)
           : `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${slug}`,
         passwordLink,
+        temporaryPassword: initialPassword,
       }
     }
 
-    res.json(updated)
+    try {
+      welcomeEmailSent = await sendApplicationDecision(updated, accessLinks)
+    } catch (err: any) {
+      console.error('[Applications] Decision email failed for', updated.id, err?.message || err)
+      welcomeEmailSent = false
+    }
 
-    sendApplicationDecision(updated, accessLinks).catch((err) =>
-      console.error('[Applications] Decision email failed for', updated.id, err.message)
-    )
+    const payload =
+      typeof (updated as { toObject?: () => Record<string, unknown> }).toObject === 'function'
+        ? (updated as { toObject: () => Record<string, unknown> }).toObject()
+        : updated
+    res.json({ ...payload, welcomeEmailSent })
   } catch (err) {
     serverError(res, 'application status', err, 'Failed to update application')
   }
@@ -586,55 +594,102 @@ router.post('/waitlist/notify', requireAdmin, async (req: Request, res: Response
   }
 })
 
+type WelcomeAccessLinks = {
+  storefrontUrl: string
+  dashboardUrl: string
+  ownerLoginUrl: string
+  passwordLink: { url: string; expiresAt: Date } | null
+  temporaryPassword?: string
+}
+
+function supportContactEmail(): string {
+  return (process.env.MAIL_REPLY_TO || process.env.SUPPORT_EMAIL || 'support@orvexacloud.in').trim()
+}
+
+function buildWelcomeCredentialsText(input: {
+  ownerName: string
+  brandName: string
+  ownerEmail: string
+  slug: string
+  planLabel: string
+  accessLinks: WelcomeAccessLinks
+  reference?: string
+}): string {
+  const greeting = `Hi ${input.ownerName || 'there'},`
+  const support = supportContactEmail()
+  const lines = [
+    greeting,
+    '',
+    `Good news: ${input.brandName} is approved on Orvexa Cloud.`,
+    '',
+    'Your storefront (customer shopping site):',
+    input.accessLinks.storefrontUrl,
+    '',
+    'Your tenant admin dashboard:',
+    input.accessLinks.dashboardUrl,
+    '',
+    'Sign in with:',
+    `Email: ${input.ownerEmail}`,
+  ]
+  if (input.accessLinks.temporaryPassword) {
+    lines.push(`Temporary password: ${input.accessLinks.temporaryPassword}`)
+  }
+  lines.push(
+    '',
+    'Private owner sign-in link (keep this private):',
+    input.accessLinks.ownerLoginUrl,
+  )
+  if (input.accessLinks.passwordLink) {
+    lines.push(
+      '',
+      'Prefer to choose your own password? Use this link (expires in 7 days):',
+      input.accessLinks.passwordLink.url,
+    )
+  }
+  lines.push(
+    '',
+    `Your ${TRIAL_DAYS}-day free trial of ${input.planLabel} starts today. Nothing is charged during the trial.`,
+    'There is no auto-pay at signup. When the trial ends (or you are ready sooner), open your tenant dashboard → Settings → Subscription and pay with Razorpay.',
+    '',
+    'If you face any issues getting started, contact us at:',
+    support,
+    '',
+  )
+  if (input.reference) {
+    lines.push(`Reference: ${input.reference}`, '')
+  }
+  lines.push('The Orvexa Cloud team')
+  return lines.join('\n')
+}
+
+/** Returns true when Resend accepted the message. */
 async function sendApplicationDecision(
   app: { id: string; brandName: string; ownerName: string; ownerEmail: string; requestedSubdomain: string; status: string; reviewNotes?: string; requestedPlan?: { id?: string } },
-  accessLinks: {
-    storefrontUrl: string
-    ownerLoginUrl: string
-    passwordLink: { url: string; expiresAt: Date } | null
-  } | null
-): Promise<void> {
+  accessLinks: WelcomeAccessLinks | null
+): Promise<boolean> {
   const greeting = `Hi ${app.ownerName || 'there'},`
   if (app.status === 'approved' && accessLinks) {
     const plan = PLAN_CATALOG[normalizePlanId(app.requestedPlan?.id)]
-    const lines = [
-      greeting,
-      '',
-      `Good news: ${app.brandName} is approved on Orvexa Cloud.`,
-      '',
-      'Your storefront (customer shopping site):',
-      accessLinks.storefrontUrl,
-      '',
-      'Your tenant admin dashboard:',
-      `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${app.requestedSubdomain}`,
-      '',
-      'Private owner sign-in link (keep this private):',
-      accessLinks.ownerLoginUrl,
-    ]
-    if (accessLinks.passwordLink) {
-      lines.push(
-        '',
-        'Set your password once with this link (expires in 7 days):',
-        accessLinks.passwordLink.url,
-      )
-    }
-    lines.push(
-      '',
-      `Your ${TRIAL_DAYS}-day free trial of ${plan.label} starts today. Nothing is charged during the trial.`,
-      'There is no auto-pay at signup. When the trial ends (or you are ready sooner), open your tenant dashboard → Settings → Subscription and pay with Razorpay.',
-      '',
-      `Reference: ${app.id}`,
-      '',
-      'The Orvexa Cloud team',
-    )
-    await sendEmail({
+    return sendEmail({
       to: app.ownerEmail,
       subject: `${app.brandName} is approved on Orvexa Cloud`,
       idempotencyKey: `decision-${app.id}-approved`,
-      text: lines.join('\n'),
+      text: buildWelcomeCredentialsText({
+        ownerName: app.ownerName,
+        brandName: app.brandName,
+        ownerEmail: app.ownerEmail,
+        slug: app.requestedSubdomain,
+        planLabel: plan.label,
+        accessLinks: {
+          ...accessLinks,
+          dashboardUrl: accessLinks.dashboardUrl || `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${app.requestedSubdomain}`,
+        },
+        reference: app.id,
+      }),
     })
-  } else if (app.status === 'needs_info') {
-    await sendEmail({
+  }
+  if (app.status === 'needs_info') {
+    return sendEmail({
       to: app.ownerEmail,
       subject: `A quick question about your ${app.brandName} application`,
       text: [
@@ -651,8 +706,9 @@ async function sendApplicationDecision(
         'The Orvexa Cloud team',
       ].join('\n'),
     })
-  } else if (app.status === 'rejected') {
-    await sendEmail({
+  }
+  if (app.status === 'rejected') {
+    return sendEmail({
       to: app.ownerEmail,
       subject: `Your Orvexa Cloud application for ${app.brandName}`,
       idempotencyKey: `decision-${app.id}-rejected`,
@@ -670,6 +726,7 @@ async function sendApplicationDecision(
       ].join('\n'),
     })
   }
+  return false
 }
 
 // ─────────────────────────────────────────────────────────
@@ -865,6 +922,103 @@ router.post('/tenants/:slug/owner-login', async (req: Request, res: Response) =>
     })
   } catch (err) {
     serverError(res, 'owner login link', err, 'Failed to update the store owner login URL')
+  }
+})
+
+// ─────────────────────────────────────────────────────────
+// POST /api/admin/tenants/:slug/welcome-email
+// Rotate a temporary password, issue a set-password link, and email both to the owner.
+// ─────────────────────────────────────────────────────────
+router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) => {
+  try {
+    const slug = String(req.params.slug || '').trim().toLowerCase()
+    if (!SLUG_PATTERN.test(slug)) {
+      res.status(400).json({ error: 'Invalid store address.' })
+      return
+    }
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const tenant = await Tenant.findOne({ slug })
+    if (!tenant) {
+      res.status(404).json({ error: 'Tenant not found.' })
+      return
+    }
+    if (tenant.status !== 'active') {
+      res.status(409).json({ error: 'Welcome email can only be sent for active stores.' })
+      return
+    }
+
+    const temporaryPassword = crypto.randomBytes(18).toString('base64url')
+    const passwordHash = await bcrypt.hash(temporaryPassword, 12)
+    await Tenant.findOneAndUpdate(
+      { slug },
+      {
+        $set: {
+          passwordHash,
+          passwordResetPending: false,
+          passwordChangedAt: new Date(),
+        },
+      }
+    )
+    await getRefreshTokenModel(masterDb).deleteMany({ userId: `usr_${slug}` })
+
+    const appBase = publicAppUrl(typeof req.headers.origin === 'string' ? req.headers.origin : undefined)
+    const withLoginKey = await ensureOwnerLoginKey(Tenant, tenant)
+    const passwordLink = await issueOwnerPasswordLink(masterDb, slug, appBase, 7 * 24 * 60 * 60 * 1000)
+    const ownerKey = withLoginKey?.ownerLoginKey || tenant.ownerLoginKey
+    const accessLinks: WelcomeAccessLinks = {
+      storefrontUrl: `https://${PLATFORM_ROOT_DOMAIN}/${slug}`,
+      dashboardUrl: `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${slug}`,
+      ownerLoginUrl: ownerKey
+        ? ownerLoginUrl(ownerKey, appBase)
+        : `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${slug}`,
+      passwordLink,
+      temporaryPassword,
+    }
+
+    const plan = PLAN_CATALOG[normalizePlanId(tenant.plan)]
+    const welcomeEmailSent = await sendEmail({
+      to: tenant.ownerEmail,
+      subject: `${tenant.brandName} — your Orvexa Cloud access details`,
+      idempotencyKey: `welcome-${slug}-${Date.now()}`,
+      text: buildWelcomeCredentialsText({
+        ownerName: tenant.ownerName,
+        brandName: tenant.brandName,
+        ownerEmail: tenant.ownerEmail,
+        slug,
+        planLabel: plan.label,
+        accessLinks,
+        reference: tenant.id,
+      }),
+    })
+
+    await getAuditLogModel(masterDb).create({
+      id: `log_${crypto.randomUUID()}`,
+      actorId: req.authUser!.userId,
+      actorName: req.authUser!.email,
+      actorRole: 'super_admin',
+      tenantSlug: slug,
+      tenantName: tenant.brandName,
+      action: 'WELCOME_EMAIL_SENT',
+      category: 'provisioning',
+      severity: welcomeEmailSent ? 'info' : 'warning',
+      details: welcomeEmailSent
+        ? `Welcome credentials email sent to ${tenant.ownerEmail} for ${tenant.brandName}.`
+        : `Welcome credentials email was not sent (mail provider off or refused) for ${tenant.brandName}.`,
+      ipAddress: req.ip || '',
+      userAgent: req.get('user-agent') || '',
+    })
+
+    res.json({
+      success: true,
+      welcomeEmailSent,
+      ownerEmail: tenant.ownerEmail,
+      message: welcomeEmailSent
+        ? `Welcome email sent to ${tenant.ownerEmail}.`
+        : 'Store credentials were rotated, but the email was not sent. Check RESEND_API_KEY / MAIL_FROM.',
+    })
+  } catch (err) {
+    serverError(res, 'welcome email', err, 'Failed to send welcome email')
   }
 })
 

@@ -3,7 +3,7 @@ import {
   LayoutDashboard, ClipboardList, Users, Store, CreditCard, Globe, Shield,
   LogOut, Bell, Search, CheckCircle, AlertTriangle, Mail, MessageCircle,
 } from 'lucide-react'
-import { useAdminTenants, useAdminApplications, usePlatformStats } from '@/api/hooks'
+import { useAdminTenants, useAdminApplications, usePlatformStats, resendTenantWelcomeEmail } from '@/api/hooks'
 import { authService, DEMO_MODE, type AdminSession } from '@/api/auth'
 import { auditLogger } from '@/api/audit-logger'
 import { API_BASE, apiFetch, resolveApiBase } from '@/api/base'
@@ -600,7 +600,7 @@ function ApplicationQueue() {
     const slug = override || requestedSlug
     setBusyId(id)
     setErrorMessage(null)
-    const { tenant, error } = await approve(id, override && override !== requestedSlug ? override : undefined)
+    const { tenant, error, welcomeEmailSent } = await approve(id, override && override !== requestedSlug ? override : undefined)
     setBusyId(null)
     if (!tenant) {
       setErrorMessage(error || `Could not provision ${brandName}.`)
@@ -616,10 +616,14 @@ function ApplicationQueue() {
       category: 'provisioning',
       severity: 'info',
       details: `Super Admin approved merchant application and provisioned store "${brandName}".`,
-      metadata: { applicationId: id, slug, brandName },
+      metadata: { applicationId: id, slug, brandName, welcomeEmailSent: Boolean(welcomeEmailSent) },
     })
-    setProvisionMessage(`✅ Successfully approved ${brandName}! Generated client folder 'src/tenants/${slug}/' and initialized 'tenant.env'.`)
-    setTimeout(() => setProvisionMessage(null), 6000)
+    setProvisionMessage(
+      welcomeEmailSent
+        ? `Approved ${brandName}. Welcome email sent to the owner with storefront URL, login email, temporary password, and set-password link.`
+        : `Approved ${brandName}. Store is live — welcome email was not sent (check Resend / MAIL_FROM). Use Stores → Resend welcome email.`,
+    )
+    setTimeout(() => setProvisionMessage(null), 8000)
   }
 
   return (
@@ -997,9 +1001,15 @@ function ClientLeadsCRM({ onSwitchView }: { onSwitchView: (v: AdminView) => void
                         <button
                           type="button"
                           onClick={async () => {
-                            const { tenant, error } = await approve(app.id)
-                            if (tenant) onSwitchView('stores')
-                            else window.alert(error || 'Could not provision this store.')
+                            const { tenant, error, welcomeEmailSent } = await approve(app.id)
+                            if (tenant) {
+                              window.alert(
+                                welcomeEmailSent
+                                  ? `${tenant.brandName} approved. Welcome email sent to ${tenant.ownerEmail}.`
+                                  : `${tenant.brandName} approved. Welcome email was not sent — use Stores → Resend welcome email.`,
+                              )
+                              onSwitchView('stores')
+                            } else window.alert(error || 'Could not provision this store.')
                           }}
                           className="btn btn-primary btn-sm"
                         >
@@ -1035,10 +1045,18 @@ function TenantDirectory({ onOpenProvisionModal }: { onOpenProvisionModal?: () =
   const [copiedEnv, setCopiedEnv] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [probes, setProbes] = useState<Record<string, TenantProbe>>({})
+  const [welcomeBusySlug, setWelcomeBusySlug] = useState<string | null>(null)
 
   const showToast = (msg: string) => {
     setToastMsg(msg)
     setTimeout(() => setToastMsg(null), 3500)
+  }
+
+  const handleResendWelcome = async (slug: string) => {
+    setWelcomeBusySlug(slug)
+    const result = await resendTenantWelcomeEmail(slug)
+    setWelcomeBusySlug(null)
+    showToast(result.message)
   }
 
   const testTenantApis = async (slug: string) => {
@@ -1234,6 +1252,17 @@ ENABLE_CUSTOMER_REVIEWS=${t.theme.enableReviews}`
                         <button type="button" onClick={() => void testTenantApis(tenant.slug)} className="btn btn-outline btn-sm">
                           {probe?.storefront === 'checking' ? 'Testing…' : 'Test APIs'}
                         </button>
+                        {tenant.status === 'active' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleResendWelcome(tenant.slug)}
+                            disabled={welcomeBusySlug === tenant.slug}
+                            className="btn btn-outline btn-sm"
+                            title="Email storefront URL, login email, temporary password, and set-password link"
+                          >
+                            {welcomeBusySlug === tenant.slug ? 'Sending…' : 'Resend welcome email'}
+                          </button>
+                        )}
                         <button type="button" onClick={() => setCredentialsTenant(tenant)} className="btn btn-outline btn-sm" style={{ borderColor: 'var(--gold-edge)', color: 'var(--gold-ink)' }}>
                           🔑 Credentials
                         </button>

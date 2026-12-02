@@ -513,16 +513,41 @@ async function adminApiFetch(path: string, init: RequestInit = {}): Promise<Resp
 async function sendApplicationDecision(
   app: TenantApplication | undefined,
   body: { status: 'approved' | 'rejected'; slug?: string; reviewNotes?: string }
-): Promise<string | null> {
-  if (!app) return 'Application not found.'
+): Promise<{ error: string | null; welcomeEmailSent?: boolean }> {
+  if (!app) return { error: 'Application not found.' }
   try {
     const res = await adminApiFetch(`/admin/applications/${app.id}/status`, { method: 'PUT', body: JSON.stringify(body) })
-    if (res.ok) return null
-    if (DEMO_MODE && app.channel !== 'website' && (res.status === 404 || res.status === 401)) return null
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}))
+      return { error: null, welcomeEmailSent: Boolean(data?.welcomeEmailSent) }
+    }
+    if (DEMO_MODE && app.channel !== 'website' && (res.status === 404 || res.status === 401)) {
+      return { error: null, welcomeEmailSent: false }
+    }
     const data = await res.json().catch(() => ({}))
-    return data.error || `The server refused this change (HTTP ${res.status}).`
+    return { error: data.error || `The server refused this change (HTTP ${res.status}).` }
   } catch {
-    return app.channel === 'website' ? 'The platform server is unreachable. Website signups can only be decided while it is online.' : null
+    return {
+      error: app.channel === 'website'
+        ? 'The platform server is unreachable. Website signups can only be decided while it is online.'
+        : null,
+    }
+  }
+}
+
+export async function resendTenantWelcomeEmail(slug: string): Promise<{ success: boolean; message: string }> {
+  try {
+    const res = await adminApiFetch(`/admin/tenants/${encodeURIComponent(slug)}/welcome-email`, { method: 'POST' })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return { success: false, message: data.error || `Could not send welcome email (HTTP ${res.status}).` }
+    }
+    return {
+      success: Boolean(data.welcomeEmailSent ?? data.success),
+      message: data.message || (data.welcomeEmailSent ? 'Welcome email sent.' : 'Email was not sent.'),
+    }
+  } catch {
+    return { success: false, message: 'Platform API unreachable. Could not send welcome email.' }
   }
 }
 
@@ -530,7 +555,7 @@ export function useAdminApplications(): {
   applications: TenantApplication[]
   syncError: string | null
   syncing: boolean
-  approve: (id: string, slug?: string) => Promise<{ tenant: TenantConfig | null; error?: string }>
+  approve: (id: string, slug?: string) => Promise<{ tenant: TenantConfig | null; error?: string; welcomeEmailSent?: boolean }>
   reject: (id: string, reviewNotes?: string) => Promise<{ error?: string }>
   refresh: () => void
 } {
@@ -593,18 +618,20 @@ export function useAdminApplications(): {
   const approve = useCallback(async (id: string, slug?: string) => {
     const app = mockStore.getAllApplications().find((a) => a.id === id)
     if (app?.status === 'waitlist') return { tenant: null, error: 'Early-access entries cannot be provisioned until their country launches.' }
-    const error = await sendApplicationDecision(app, { status: 'approved', ...(slug ? { slug } : {}) })
+    const { error, welcomeEmailSent } = await sendApplicationDecision(app, { status: 'approved', ...(slug ? { slug } : {}) })
     if (error) return { tenant: null, error }
     const tenant = mockStore.approveTenant(id, slug)
     if (tenant) await createStoreFolder(tenant.slug, tenant.brandName)
     window.dispatchEvent(new Event('orvexa:applications-changed'))
     window.dispatchEvent(new Event('orvexa:tenant-provisioned'))
-    return tenant ? { tenant } : { tenant: null, error: `The store address "${slug || app?.requestedSlug}" is already in use.` }
+    return tenant
+      ? { tenant, welcomeEmailSent }
+      : { tenant: null, error: `The store address "${slug || app?.requestedSlug}" is already in use.` }
   }, [])
 
   const reject = useCallback(async (id: string, reviewNotes?: string) => {
     const app = mockStore.getAllApplications().find((a) => a.id === id)
-    const error = await sendApplicationDecision(app, { status: 'rejected', ...(reviewNotes ? { reviewNotes } : {}) })
+    const { error } = await sendApplicationDecision(app, { status: 'rejected', ...(reviewNotes ? { reviewNotes } : {}) })
     if (error) return { error }
     mockStore.rejectApplication(id)
     window.dispatchEvent(new Event('orvexa:applications-changed'))

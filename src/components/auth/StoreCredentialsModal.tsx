@@ -5,6 +5,7 @@
 
 import { useState, useEffect } from 'react'
 import { authService, type StoreCredentialInfo } from '@/api/auth'
+import { resendTenantWelcomeEmail } from '@/api/hooks'
 import type { TenantConfig } from '@/types/tenant'
 import { storeAddress } from '@/data/plans'
 import { API_BASE } from '@/api/base'
@@ -83,6 +84,7 @@ export default function StoreCredentialsModal({ tenant, isOpen, onClose, onSucce
   const [isSettingPassword, setIsSettingPassword] = useState(false)
   const [passwordMsg, setPasswordMsg] = useState<string | null>(null)
   const [copiedDashboard, setCopiedDashboard] = useState(false)
+  const [welcomeSending, setWelcomeSending] = useState(false)
 
   useEffect(() => {
     if (tenant && isOpen) {
@@ -921,12 +923,25 @@ ${resetDetails ? `Direct Password Reset Link: ${resetDetails.url}\n` : ''}Owner 
               </div>
 
               {/* Fast Sharing Buttons */}
-              <div className="flex items-center gap-3 pt-2">
+              <div className="flex items-center gap-3 pt-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={welcomeSending}
+                  onClick={async () => {
+                    setWelcomeSending(true)
+                    const result = await resendTenantWelcomeEmail(tenant.slug)
+                    setWelcomeSending(false)
+                    onSuccess?.(result.message)
+                  }}
+                  className="flex-1 min-w-[180px] py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                >
+                  {welcomeSending ? 'Sending welcome email…' : 'Resend welcome email (temp password + link)'}
+                </button>
                 <a
                   href={`mailto:${ownerEmail || tenant.ownerEmail}?subject=${encodeURIComponent(
                     `Your Store Access & Login Credentials for ${tenant.brandName}`
                   )}&body=${encodeURIComponent(accessPassText)}`}
-                  className="flex-1 py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors border border-slate-200"
+                  className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors border border-slate-200"
                 >
                   <span>✉️ Email Access Card to Owner</span>
                 </a>
@@ -938,7 +953,7 @@ ${resetDetails ? `Direct Password Reset Link: ${resetDetails.url}\n` : ''}Owner 
                     )}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                    className="flex-1 min-w-[140px] py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                   >
                     <span>💬 Send on WhatsApp</span>
                   </a>

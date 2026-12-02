@@ -38,6 +38,8 @@ export interface ProvisionResult {
   dbName: string
   mongoUri: string
   passwordHash: string
+  /** One-time plaintext for the welcome email only — never persist or log. */
+  initialPassword: string
   message: string
 }
 
@@ -176,6 +178,7 @@ export const ${camel}TenantConfig: TenantConfig = {
     dbName,
     mongoUri: redactUri(mongoUri),
     passwordHash,
+    initialPassword: rawPassword,
     message: isVercel
       ? `Provisioned isolated database and credentials for ${input.brandName} (MongoDB only on Vercel)`
       : `Provisioned separate folder & isolated database for ${input.brandName} at src/tenants/${slug}`,
