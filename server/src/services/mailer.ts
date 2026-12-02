@@ -42,7 +42,9 @@ export async function sendEmail({ to, subject, text, idempotencyKey }: OutgoingE
         to: [to],
         subject,
         text,
-        ...(process.env.MAIL_REPLY_TO ? { reply_to: process.env.MAIL_REPLY_TO } : {}),
+        ...((process.env.PLATFORM_SUPPORT_EMAIL || process.env.MAIL_REPLY_TO)
+          ? { reply_to: (process.env.PLATFORM_SUPPORT_EMAIL || process.env.MAIL_REPLY_TO)!.trim() }
+          : {}),
       }),
       signal: AbortSignal.timeout(10000),
     })

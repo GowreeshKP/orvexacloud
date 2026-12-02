@@ -48,6 +48,8 @@ services:
         value: Orvexa Cloud <hello@mail.orvexacloud.in>
       - key: MAIL_REPLY_TO
         value: support@orvexacloud.in
+      - key: PLATFORM_SUPPORT_EMAIL
+        value: sales@orvexatech.in
       # Platform Razorpay (applicant / tenant subscription checkout). Override in Render dashboard for live keys.
       - key: PLATFORM_RAZORPAY_KEY_ID
         value: rzp_test_ThWFJUpLEfWZIZ

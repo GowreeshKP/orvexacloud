@@ -620,7 +620,7 @@ function ApplicationQueue() {
     })
     setProvisionMessage(
       welcomeEmailSent
-        ? `Approved ${brandName}. Welcome email sent to the owner with storefront URL, login email, temporary password, and set-password link.`
+        ? `Approved ${brandName}. Welcome email sent with workspace URL, admin email, application-password note, and support contact.`
         : `Approved ${brandName}. Store is live — welcome email was not sent (check Resend / MAIL_FROM). Use Stores → Resend welcome email.`,
     )
     setTimeout(() => setProvisionMessage(null), 8000)
@@ -1258,7 +1258,7 @@ ENABLE_CUSTOMER_REVIEWS=${t.theme.enableReviews}`
                             onClick={() => void handleResendWelcome(tenant.slug)}
                             disabled={welcomeBusySlug === tenant.slug}
                             className="btn btn-outline btn-sm"
-                            title="Email storefront URL, login email, temporary password, and set-password link"
+                            title="Email workspace URL, admin email, application-password note, and support contact"
                           >
                             {welcomeBusySlug === tenant.slug ? 'Sending…' : 'Resend welcome email'}
                           </button>

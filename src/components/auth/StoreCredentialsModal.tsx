@@ -935,7 +935,7 @@ ${resetDetails ? `Direct Password Reset Link: ${resetDetails.url}\n` : ''}Owner 
                   }}
                   className="flex-1 min-w-[180px] py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
-                  {welcomeSending ? 'Sending welcome email…' : 'Resend welcome email (temp password + link)'}
+                  {welcomeSending ? 'Sending welcome email…' : 'Resend welcome email'}
                 </button>
                 <a
                   href={`mailto:${ownerEmail || tenant.ownerEmail}?subject=${encodeURIComponent(

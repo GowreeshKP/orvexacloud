@@ -30,6 +30,11 @@ import {
   syncSubscriptionStatuses,
 } from '../services/tenantSubscriptions.js'
 import { sendEmail } from '../services/mailer.js'
+import {
+  buildWelcomeCredentialsText,
+  supportContactEmail,
+  type WelcomeAccessLinks,
+} from '../services/welcomeEmail.js'
 import { RESERVED_SLUGS } from './publicRoutes.js'
 import { issueOwnerPasswordLink, publicAppUrl } from '../services/ownerPasswordLink.js'
 import { ensureOwnerLoginKey, newOwnerLoginKey, ownerLoginUrl } from '../lib/ownerLogin.js'
@@ -463,7 +468,6 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
       })
       await newTenant.save()
 
-      let initialPassword: string | undefined
       // Automatically create dedicated store folder & isolated database config file
       try {
         const provisionResult = await provisionTenantFolders({
@@ -475,7 +479,6 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
           description: updated.channel === 'website' ? '' : updated.description,
           plan,
         })
-        initialPassword = provisionResult.initialPassword
         // Persist hashed password to the tenant record
         if (provisionResult.passwordHash) {
           const Tenant2 = getTenantModel(masterDb)
@@ -508,7 +511,6 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
           ? ownerLoginUrl(ownerKey, appBase)
           : `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${slug}`,
         passwordLink,
-        temporaryPassword: initialPassword,
       }
     }
 
@@ -593,74 +595,6 @@ router.post('/waitlist/notify', requireAdmin, async (req: Request, res: Response
     serverError(res, 'waitlist notify', err, 'Failed to notify the early-access list')
   }
 })
-
-type WelcomeAccessLinks = {
-  storefrontUrl: string
-  dashboardUrl: string
-  ownerLoginUrl: string
-  passwordLink: { url: string; expiresAt: Date } | null
-  temporaryPassword?: string
-}
-
-function supportContactEmail(): string {
-  return (process.env.MAIL_REPLY_TO || process.env.SUPPORT_EMAIL || 'support@orvexacloud.in').trim()
-}
-
-function buildWelcomeCredentialsText(input: {
-  ownerName: string
-  brandName: string
-  ownerEmail: string
-  slug: string
-  planLabel: string
-  accessLinks: WelcomeAccessLinks
-  reference?: string
-}): string {
-  const greeting = `Hi ${input.ownerName || 'there'},`
-  const support = supportContactEmail()
-  const lines = [
-    greeting,
-    '',
-    `Good news: ${input.brandName} is approved on Orvexa Cloud.`,
-    '',
-    'Your storefront (customer shopping site):',
-    input.accessLinks.storefrontUrl,
-    '',
-    'Your tenant admin dashboard:',
-    input.accessLinks.dashboardUrl,
-    '',
-    'Sign in with:',
-    `Email: ${input.ownerEmail}`,
-  ]
-  if (input.accessLinks.temporaryPassword) {
-    lines.push(`Temporary password: ${input.accessLinks.temporaryPassword}`)
-  }
-  lines.push(
-    '',
-    'Private owner sign-in link (keep this private):',
-    input.accessLinks.ownerLoginUrl,
-  )
-  if (input.accessLinks.passwordLink) {
-    lines.push(
-      '',
-      'Prefer to choose your own password? Use this link (expires in 7 days):',
-      input.accessLinks.passwordLink.url,
-    )
-  }
-  lines.push(
-    '',
-    `Your ${TRIAL_DAYS}-day free trial of ${input.planLabel} starts today. Nothing is charged during the trial.`,
-    'There is no auto-pay at signup. When the trial ends (or you are ready sooner), open your tenant dashboard → Settings → Subscription and pay with Razorpay.',
-    '',
-    'If you face any issues getting started, contact us at:',
-    support,
-    '',
-  )
-  if (input.reference) {
-    lines.push(`Reference: ${input.reference}`, '')
-  }
-  lines.push('The Orvexa Cloud team')
-  return lines.join('\n')
-}
 
 /** Returns true when Resend accepted the message. */
 async function sendApplicationDecision(
@@ -927,7 +861,8 @@ router.post('/tenants/:slug/owner-login', async (req: Request, res: Response) =>
 
 // ─────────────────────────────────────────────────────────
 // POST /api/admin/tenants/:slug/welcome-email
-// Rotate a temporary password, issue a set-password link, and email both to the owner.
+// Re-send approval access email (workspace URL, admin email, application-password note, support).
+// Does not rotate the owner password.
 // ─────────────────────────────────────────────────────────
 router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) => {
   try {
@@ -948,20 +883,6 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
       return
     }
 
-    const temporaryPassword = crypto.randomBytes(18).toString('base64url')
-    const passwordHash = await bcrypt.hash(temporaryPassword, 12)
-    await Tenant.findOneAndUpdate(
-      { slug },
-      {
-        $set: {
-          passwordHash,
-          passwordResetPending: false,
-          passwordChangedAt: new Date(),
-        },
-      }
-    )
-    await getRefreshTokenModel(masterDb).deleteMany({ userId: `usr_${slug}` })
-
     const appBase = publicAppUrl(typeof req.headers.origin === 'string' ? req.headers.origin : undefined)
     const withLoginKey = await ensureOwnerLoginKey(Tenant, tenant)
     const passwordLink = await issueOwnerPasswordLink(masterDb, slug, appBase, 7 * 24 * 60 * 60 * 1000)
@@ -973,7 +894,6 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
         ? ownerLoginUrl(ownerKey, appBase)
         : `https://app.${PLATFORM_ROOT_DOMAIN}/dashboard/${slug}`,
       passwordLink,
-      temporaryPassword,
     }
 
     const plan = PLAN_CATALOG[normalizePlanId(tenant.plan)]
@@ -1013,9 +933,11 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
       success: true,
       welcomeEmailSent,
       ownerEmail: tenant.ownerEmail,
+      supportEmail: supportContactEmail(),
+      workspaceUrl: accessLinks.dashboardUrl,
       message: welcomeEmailSent
         ? `Welcome email sent to ${tenant.ownerEmail}.`
-        : 'Store credentials were rotated, but the email was not sent. Check RESEND_API_KEY / MAIL_FROM.',
+        : 'Welcome email was not sent. Check RESEND_API_KEY / MAIL_FROM.',
     })
   } catch (err) {
     serverError(res, 'welcome email', err, 'Failed to send welcome email')
