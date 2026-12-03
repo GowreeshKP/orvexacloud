@@ -69,5 +69,27 @@ export function normalizeTrackedOrder(raw: any): TrackedOrder | null {
           current: i === 0 ? true : undefined,
         }))
       : [],
+    liveTracking:
+      raw.liveTracking && typeof raw.liveTracking === 'object'
+        ? {
+            found: Boolean(raw.liveTracking.found),
+            provider: raw.liveTracking.provider ? String(raw.liveTracking.provider) : undefined,
+            status: raw.liveTracking.status ? String(raw.liveTracking.status) : undefined,
+            currentLocation: raw.liveTracking.currentLocation
+              ? String(raw.liveTracking.currentLocation)
+              : undefined,
+            estimatedDelivery: raw.liveTracking.estimatedDelivery
+              ? String(raw.liveTracking.estimatedDelivery)
+              : undefined,
+            trackingUrl: raw.liveTracking.trackingUrl ? String(raw.liveTracking.trackingUrl) : undefined,
+            checkpoints: Array.isArray(raw.liveTracking.checkpoints)
+              ? raw.liveTracking.checkpoints.map((c: any) => ({
+                  time: c?.time ? String(c.time) : undefined,
+                  location: c?.location ? String(c.location) : undefined,
+                  activity: c?.activity ? String(c.activity) : undefined,
+                }))
+              : undefined,
+          }
+        : undefined,
   }
 }

@@ -57,6 +57,9 @@ export async function submitStorefrontOrder(
     customerEmail?: string
     paymentMethod: string
     discountCode?: string
+    razorpay_order_id?: string
+    razorpay_payment_id?: string
+    razorpay_signature?: string
   }
 ): Promise<{ ok: true; order: any } | { ok: false; error: string }> {
   try {

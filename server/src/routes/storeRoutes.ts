@@ -9,9 +9,12 @@ import type { IOrderItem } from '../models/tenant/Order.js'
 import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, normalizePlanId, planAllowsStorefrontStudio } from '../config/plans.js'
 import {
   createRazorpayOrder,
+  createRazorpayOrderWithKeys,
   getPlatformPaymentConfig,
   verifyRazorpaySignature,
+  verifyRazorpaySignatureWithSecret,
 } from '../services/platformPayments.js'
+import { trackCourierShipment } from '../services/courierTracking.js'
 import {
   applyTenantSubscriptionPayment,
   billingSummary,
@@ -592,6 +595,15 @@ router.get('/orders/track', checkoutLimiter, async (req: Request, res: Response)
       res.status(404).json({ error: 'No order matches that id and phone number.' })
       return
     }
+    let liveTracking: Awaited<ReturnType<typeof trackCourierShipment>> = null
+    if (order.awb) {
+      try {
+        liveTracking = await trackCourierShipment(req.tenant?.courierIntegration, order.awb)
+      } catch {
+        liveTracking = null
+      }
+    }
+
     res.json({
       id: order.id,
       date: order.date,
@@ -607,13 +619,14 @@ router.get('/orders/track', checkoutLimiter, async (req: Request, res: Response)
       paymentMethod: order.paymentMethod,
       timeline: order.timeline,
       shippingAddress: { name: order.shippingAddress.name, city: order.shippingAddress.city, pincode: order.shippingAddress.pincode },
+      liveTracking: liveTracking || undefined,
     })
   } catch (err) {
     sendError(res, err, 'Failed to look up order', 'track order')
   }
 })
 
-const PAYMENT_METHODS = ['UPI', 'COD', 'Card', 'NetBanking'] as const
+const PAYMENT_METHODS = ['UPI', 'COD', 'Card', 'NetBanking', 'Razorpay'] as const
 
 function newOrderId(): string {
   const day = new Date().toISOString().slice(2, 10).replace(/-/g, '')
@@ -655,6 +668,23 @@ router.post('/orders', checkoutLimiter, async (req: Request, res: Response) => {
     if (customerEmail && !EMAIL_PATTERN.test(customerEmail)) throw new ValidationError('Enter a valid email address.')
     const paymentMethod = optString(body.paymentMethod, 'paymentMethod', 20) || 'UPI'
     if (!(PAYMENT_METHODS as readonly string[]).includes(paymentMethod)) throw new ValidationError('Unsupported payment method.')
+
+    if (paymentMethod === 'Razorpay') {
+      const rzOrderId = optString(body.razorpay_order_id ?? body.razorpayOrderId, 'razorpay_order_id', 80)
+      const rzPaymentId = optString(body.razorpay_payment_id ?? body.razorpayPaymentId, 'razorpay_payment_id', 80)
+      const rzSignature = optString(body.razorpay_signature ?? body.razorpaySignature, 'razorpay_signature', 200)
+      if (!rzOrderId || !rzPaymentId || !rzSignature) {
+        throw new ValidationError('Razorpay payment confirmation is required for online checkout.')
+      }
+      const secret = String(req.tenant?.storePayments?.razorpayKeySecret || '').trim()
+      if (!secret || !req.tenant?.storePayments?.enabled) {
+        throw new ValidationError('This store has not configured online payments yet.')
+      }
+      if (!verifyRazorpaySignatureWithSecret(secret, { orderId: rzOrderId, paymentId: rzPaymentId, signature: rzSignature })) {
+        res.status(400).json({ error: 'Payment signature could not be verified.' })
+        return
+      }
+    }
 
     // Merge duplicate lines for the same product + options, then validate against this store's catalog.
     const lines = new Map<string, { productId: number; quantity: number; size: string; lining?: string; zip?: string; length?: string }>()
@@ -1418,6 +1448,248 @@ router.delete('/newsletter/:email', ...staffOfTenant, async (req: Request, res: 
     res.json({ success: true })
   } catch (err) {
     sendError(res, err, 'Failed to remove subscriber', 'remove newsletter')
+  }
+})
+
+// ====================================================================
+// STOREFRONT PAYMENTS (tenant Razorpay — customers pay the merchant)
+// ====================================================================
+
+function tenantStorePaymentKeys(tenant: { storePayments?: { razorpayKeyId?: string; razorpayKeySecret?: string; enabled?: boolean } } | undefined | null) {
+  const keyId = String(tenant?.storePayments?.razorpayKeyId || '').trim()
+  const keySecret = String(tenant?.storePayments?.razorpayKeySecret || '').trim()
+  const enabled = Boolean(tenant?.storePayments?.enabled && keyId && keySecret)
+  return { keyId, keySecret, enabled }
+}
+
+/** Public: whether this store accepts online Razorpay checkout (key id only). */
+router.get('/payments/public', checkoutLimiter, async (req: Request, res: Response) => {
+  try {
+    const keys = tenantStorePaymentKeys(req.tenant)
+    res.json({
+      enabled: keys.enabled,
+      keyId: keys.enabled ? keys.keyId : '',
+      mode: keys.keyId.startsWith('rzp_live') ? 'live' : 'test',
+      methods: keys.enabled ? ['Razorpay', 'COD'] : ['UPI', 'COD', 'Card'],
+    })
+  } catch (err) {
+    sendError(res, err, 'Could not load payment options.', 'payments public')
+  }
+})
+
+router.get('/settings/payments', ...ownerOfTenant, async (req: Request, res: Response) => {
+  try {
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const tenant = await Tenant.findOne({ slug: req.tenant!.slug })
+    if (!tenant) {
+      res.status(404).json({ error: 'Store not found.' })
+      return
+    }
+    const sp = tenant.storePayments || {}
+    res.json({
+      razorpayKeyId: sp.razorpayKeyId || '',
+      enabled: Boolean(sp.enabled && sp.razorpayKeyId && sp.razorpayKeySecret),
+      hasSecret: Boolean(sp.razorpayKeySecret),
+      razorpayKeySecretMasked: sp.razorpayKeySecret
+        ? `${String(sp.razorpayKeySecret).slice(0, 4)}••••`
+        : '',
+      mode: String(sp.razorpayKeyId || '').startsWith('rzp_live') ? 'live' : 'test',
+    })
+  } catch (err) {
+    sendError(res, err, 'Could not load store payment settings.', 'settings payments get')
+  }
+})
+
+router.put('/settings/payments', ...ownerOfTenant, async (req: Request, res: Response) => {
+  try {
+    if (!isPlainObject(req.body)) throw new ValidationError('Request body must be a JSON object.')
+    const keyId = optString(req.body.razorpayKeyId, 'razorpayKeyId', 80)
+    const keySecret = optString(req.body.razorpayKeySecret, 'razorpayKeySecret', 120)
+    const enabledRaw = req.body.enabled
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const tenant = await Tenant.findOne({ slug: req.tenant!.slug })
+    if (!tenant) {
+      res.status(404).json({ error: 'Store not found.' })
+      return
+    }
+    if (!tenant.storePayments) tenant.storePayments = {}
+    if (keyId !== undefined) tenant.storePayments.razorpayKeyId = keyId
+    if (keySecret) tenant.storePayments.razorpayKeySecret = keySecret
+    if (typeof enabledRaw === 'boolean') {
+      tenant.storePayments.enabled = enabledRaw
+    } else if (enabledRaw === undefined && keyId) {
+      tenant.storePayments.enabled = true
+    }
+    if (tenant.storePayments.enabled && !(tenant.storePayments.razorpayKeyId && tenant.storePayments.razorpayKeySecret)) {
+      throw new ValidationError('Both Razorpay Key ID and Key Secret are required to enable store payments.')
+    }
+    tenant.markModified('storePayments')
+    await tenant.save()
+    res.json({
+      razorpayKeyId: tenant.storePayments.razorpayKeyId || '',
+      enabled: Boolean(tenant.storePayments.enabled && tenant.storePayments.razorpayKeyId && tenant.storePayments.razorpayKeySecret),
+      hasSecret: Boolean(tenant.storePayments.razorpayKeySecret),
+      razorpayKeySecretMasked: tenant.storePayments.razorpayKeySecret
+        ? `${String(tenant.storePayments.razorpayKeySecret).slice(0, 4)}••••`
+        : '',
+      mode: String(tenant.storePayments.razorpayKeyId || '').startsWith('rzp_live') ? 'live' : 'test',
+    })
+  } catch (err) {
+    sendError(res, err, 'Could not save store payment settings.', 'settings payments put')
+  }
+})
+
+router.get('/settings/courier', ...ownerOfTenant, async (req: Request, res: Response) => {
+  try {
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const tenant = await Tenant.findOne({ slug: req.tenant!.slug })
+    if (!tenant) {
+      res.status(404).json({ error: 'Store not found.' })
+      return
+    }
+    const c = tenant.courierIntegration || {}
+    res.json({
+      provider: c.provider || 'manual',
+      apiEmail: c.apiEmail || '',
+      enabled: Boolean(c.enabled),
+      trackingUrlTemplate: c.trackingUrlTemplate || '',
+      hasPassword: Boolean(c.apiPassword),
+      hasToken: Boolean(c.apiToken),
+    })
+  } catch (err) {
+    sendError(res, err, 'Could not load courier settings.', 'settings courier get')
+  }
+})
+
+router.put('/settings/courier', ...ownerOfTenant, async (req: Request, res: Response) => {
+  try {
+    if (!isPlainObject(req.body)) throw new ValidationError('Request body must be a JSON object.')
+    const providerRaw = optString(req.body.provider, 'provider', 20) || 'manual'
+    const provider =
+      providerRaw === 'shiprocket' || providerRaw === 'custom' || providerRaw === 'manual'
+        ? providerRaw
+        : 'manual'
+    const apiEmail = optString(req.body.apiEmail, 'apiEmail', 254)
+    const apiPassword = optString(req.body.apiPassword, 'apiPassword', 200)
+    const apiToken = optString(req.body.apiToken, 'apiToken', 500)
+    const trackingUrlTemplate = optString(req.body.trackingUrlTemplate, 'trackingUrlTemplate', 500)
+    const enabledRaw = req.body.enabled
+
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const tenant = await Tenant.findOne({ slug: req.tenant!.slug })
+    if (!tenant) {
+      res.status(404).json({ error: 'Store not found.' })
+      return
+    }
+    if (!tenant.courierIntegration) tenant.courierIntegration = {}
+    tenant.courierIntegration.provider = provider
+    if (apiEmail !== undefined) tenant.courierIntegration.apiEmail = apiEmail
+    if (apiPassword) tenant.courierIntegration.apiPassword = apiPassword
+    if (apiToken) tenant.courierIntegration.apiToken = apiToken
+    if (trackingUrlTemplate !== undefined) tenant.courierIntegration.trackingUrlTemplate = trackingUrlTemplate
+    if (typeof enabledRaw === 'boolean') tenant.courierIntegration.enabled = enabledRaw
+
+    tenant.markModified('courierIntegration')
+    await tenant.save()
+    const c = tenant.courierIntegration
+    res.json({
+      provider: c.provider || 'manual',
+      apiEmail: c.apiEmail || '',
+      enabled: Boolean(c.enabled),
+      trackingUrlTemplate: c.trackingUrlTemplate || '',
+      hasPassword: Boolean(c.apiPassword),
+      hasToken: Boolean(c.apiToken),
+    })
+  } catch (err) {
+    sendError(res, err, 'Could not save courier settings.', 'settings courier put')
+  }
+})
+
+/**
+ * Create a Razorpay order using the tenant's own keys so checkout funds go to the merchant.
+ * Body mirrors POST /orders items + address so the amount matches the final order.
+ */
+router.post('/checkout/razorpay-order', checkoutLimiter, async (req: Request, res: Response) => {
+  if (req.tenant!.status === 'read_only') {
+    res.status(403).json({ error: 'This store is not taking new orders right now.', readOnly: true })
+    return
+  }
+  try {
+    const keys = tenantStorePaymentKeys(req.tenant)
+    if (!keys.enabled) {
+      res.status(400).json({ error: 'Online payments are not configured for this store yet.' })
+      return
+    }
+    const body = req.body
+    if (!isPlainObject(body)) throw new ValidationError('Request body must be a JSON object.')
+    if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
+      throw new ValidationError('An order needs between 1 and 50 items.')
+    }
+
+    const Product = req.tenantDb!.Product
+    const lines = new Map<number, number>()
+    for (let i = 0; i < body.items.length; i++) {
+      const raw = body.items[i]
+      if (!isPlainObject(raw)) throw new ValidationError(`items[${i}] is invalid.`)
+      const productId = reqNumber(raw.productId ?? raw.id, `items[${i}].productId`, { min: 1, integer: true })
+      const quantity = reqNumber(raw.quantity, `items[${i}].quantity`, { min: 1, max: 99, integer: true })
+      lines.set(productId, (lines.get(productId) || 0) + quantity)
+    }
+    const products = new Map(
+      (await Product.find({ id: { $in: [...lines.keys()] } })).map((p) => [p.id, p]),
+    )
+    let subtotal = 0
+    for (const [productId, quantity] of lines) {
+      const product = products.get(productId)
+      if (!product) {
+        res.status(400).json({ error: 'One of the products in your cart is no longer available.', productId })
+        return
+      }
+      subtotal += product.price * quantity
+    }
+
+    const theme: Record<string, any> = (await req.tenantDb!.ThemeConfig.findOne())?.toObject() || req.tenant!.theme || {}
+    const code = optString(body.discountCode, 'discountCode', 40)?.toUpperCase()
+    const storeCode = String(theme.discountCode || '').toUpperCase()
+    const percent = Math.min(Math.max(Number(theme.discountPercent) || 0, 0), 90)
+    const discount = code && storeCode && code === storeCode ? Math.round((subtotal * percent) / 100) : 0
+    const threshold = Number(theme.freeShippingThreshold ?? 999)
+    const fee = Number(theme.shippingFee ?? 70)
+    const shipping = fee <= 0 || subtotal >= threshold ? 0 : fee
+    const total = Math.max(subtotal - discount + shipping, 0)
+    if (total <= 0) throw new ValidationError('Order total must be greater than zero for online payment.')
+
+    const amountPaise = Math.round(total * 100)
+    const receipt = `o_${String(req.tenant!.slug).slice(0, 10)}_${Date.now()}`.slice(0, 40)
+    const order = await createRazorpayOrderWithKeys(
+      { keyId: keys.keyId, keySecret: keys.keySecret },
+      {
+        amountPaise,
+        receipt,
+        notes: {
+          product: 'tenant_storefront_order',
+          slug: String(req.tenant!.slug),
+        },
+      },
+    )
+
+    res.status(201).json({
+      keyId: keys.keyId,
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency || 'INR',
+      subtotal,
+      discount,
+      shipping,
+      total,
+      mode: keys.keyId.startsWith('rzp_live') ? 'live' : 'test',
+    })
+  } catch (err) {
+    sendError(res, err, 'Could not start online payment.', 'checkout razorpay order')
   }
 })
 

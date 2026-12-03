@@ -85,6 +85,21 @@ export interface ITenant extends Document {
     paymentMethod: string
     invoices: Array<{ id: string; amount: number; status: string; date: string; description: string }>
   }
+  /** Per-store Razorpay keys — customers pay the merchant directly on checkout. */
+  storePayments?: {
+    razorpayKeyId?: string
+    razorpayKeySecret?: string
+    enabled?: boolean
+  }
+  /** Courier / shipping partner credentials for post-order tracking. */
+  courierIntegration?: {
+    provider?: 'shiprocket' | 'manual' | 'custom'
+    apiEmail?: string
+    apiPassword?: string
+    apiToken?: string
+    trackingUrlTemplate?: string
+    enabled?: boolean
+  }
 }
 
 export const TenantSchema = new Schema<ITenant>(
@@ -200,6 +215,19 @@ export const TenantSchema = new Schema<ITenant>(
         default: [],
       },
     },
+    storePayments: {
+      razorpayKeyId: { type: String, default: '' },
+      razorpayKeySecret: { type: String, default: '' },
+      enabled: { type: Boolean, default: false },
+    },
+    courierIntegration: {
+      provider: { type: String, enum: ['shiprocket', 'manual', 'custom'], default: 'manual' },
+      apiEmail: { type: String, default: '' },
+      apiPassword: { type: String, default: '' },
+      apiToken: { type: String, default: '' },
+      trackingUrlTemplate: { type: String, default: '' },
+      enabled: { type: Boolean, default: false },
+    },
   },
   {
     timestamps: true,
@@ -213,6 +241,26 @@ export const TenantSchema = new Schema<ITenant>(
         delete ret.customMongoUri
         if (Array.isArray(ret.staffMembers)) {
           ret.staffMembers = ret.staffMembers.map(({ passwordHash: _p, ...s }: Record<string, unknown>) => s)
+        }
+        if (ret.storePayments) {
+          ret.storePayments = {
+            razorpayKeyId: ret.storePayments.razorpayKeyId || '',
+            enabled: Boolean(ret.storePayments.enabled && ret.storePayments.razorpayKeyId),
+            hasSecret: Boolean(ret.storePayments.razorpayKeySecret),
+            razorpayKeySecretMasked: ret.storePayments.razorpayKeySecret
+              ? `${String(ret.storePayments.razorpayKeySecret).slice(0, 4)}••••`
+              : '',
+          }
+        }
+        if (ret.courierIntegration) {
+          ret.courierIntegration = {
+            provider: ret.courierIntegration.provider || 'manual',
+            apiEmail: ret.courierIntegration.apiEmail || '',
+            enabled: Boolean(ret.courierIntegration.enabled),
+            trackingUrlTemplate: ret.courierIntegration.trackingUrlTemplate || '',
+            hasPassword: Boolean(ret.courierIntegration.apiPassword),
+            hasToken: Boolean(ret.courierIntegration.apiToken),
+          }
         }
         delete ret.__v
         return ret

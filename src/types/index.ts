@@ -97,4 +97,13 @@ export interface TrackedOrder {
     completed: boolean
     current?: boolean
   }[]
+  liveTracking?: {
+    found?: boolean
+    provider?: string
+    status?: string
+    currentLocation?: string
+    estimatedDelivery?: string
+    trackingUrl?: string
+    checkpoints?: Array<{ time?: string; location?: string; activity?: string }>
+  }
 }

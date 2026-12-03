@@ -733,16 +733,9 @@ ${resetDetails ? `Direct Password Reset Link: ${resetDetails.url}\n` : ''}Owner 
                           <span>↗ Test Reset Page in New Tab</span>
                         </a>
                         <span className="text-slate-300">•</span>
-                        <a
-                          href={`mailto:${resetDetails.email}?subject=${encodeURIComponent(
-                            `Reset Your Store Owner Password — ${tenant.brandName}`
-                          )}&body=${encodeURIComponent(
-                            `Hello ${ownerName || tenant.ownerName},\n\nA password reset request was initiated for your store "${tenant.brandName}" on Orvexa Cloud.\nYour previous password has been revoked for security.\n\nPlease click the link below to set your new password:\n${resetDetails.url}\n\nThis link is valid for 60 minutes.`
-                          )}`}
-                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1"
-                        >
-                          <span>✉️ Open Mail Client</span>
-                        </a>
+                        <span className="text-[11px] text-slate-500">
+                          Reset link is emailed by the platform API (not Outlook).
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -922,7 +915,7 @@ ${resetDetails ? `Direct Password Reset Link: ${resetDetails.url}\n` : ''}Owner 
                 </div>
               </div>
 
-              {/* Fast Sharing Buttons */}
+              {/* Fast Sharing Buttons — credentials go via platform email API (never mailto/Outlook). */}
               <div className="flex items-center gap-3 pt-2 flex-wrap">
                 <button
                   type="button"
@@ -931,20 +924,16 @@ ${resetDetails ? `Direct Password Reset Link: ${resetDetails.url}\n` : ''}Owner 
                     setWelcomeSending(true)
                     const result = await resendTenantWelcomeEmail(tenant.slug)
                     setWelcomeSending(false)
-                    onSuccess?.(result.message)
+                    onSuccess?.(
+                      result.success
+                        ? `${result.message} Includes workspace URL, storefront, admin email, application-password note, and support contact.`
+                        : result.message,
+                    )
                   }}
                   className="flex-1 min-w-[180px] py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
                 >
-                  {welcomeSending ? 'Sending welcome email…' : 'Resend welcome email'}
+                  {welcomeSending ? 'Sending credentials email…' : 'Send credentials email to owner'}
                 </button>
-                <a
-                  href={`mailto:${ownerEmail || tenant.ownerEmail}?subject=${encodeURIComponent(
-                    `Your Store Access & Login Credentials for ${tenant.brandName}`
-                  )}&body=${encodeURIComponent(accessPassText)}`}
-                  className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors border border-slate-200"
-                >
-                  <span>✉️ Email Access Card to Owner</span>
-                </a>
 
                 {tenant.ownerPhone && (
                   <a

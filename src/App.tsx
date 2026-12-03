@@ -26,6 +26,7 @@ import type { StoreModule, StoreSection } from './tenants/store-module'
 import StoreNotFound from './components/platform/StoreNotFound'
 import StudioLiveStorefront, { shouldUseStudioStorefront } from './components/store/StudioLiveStorefront'
 import { submitStorefrontOrder, trackStorefrontEvent, trackStorefrontOrder } from './api/storefront-analytics'
+import { fetchPublicStorePayments, payStorefrontWithRazorpay } from './api/store-commerce-settings'
 import { normalizeTrackedOrder } from './lib/orders'
 import { storefrontUrl } from './lib/store-urls'
 import { apiClient } from './api/client'
@@ -125,6 +126,15 @@ export interface TrackedOrder {
     completed: boolean
     current?: boolean
   }[]
+  liveTracking?: {
+    found?: boolean
+    provider?: string
+    status?: string
+    currentLocation?: string
+    estimatedDelivery?: string
+    trackingUrl?: string
+    checkpoints?: Array<{ time?: string; location?: string; activity?: string }>
+  }
 }
 
 const INITIAL_ORDERS: TrackedOrder[] = [
@@ -2801,6 +2811,28 @@ function CheckoutModal({
   const [placing, setPlacing] = useState(false)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
   const [confirmedOrder, setConfirmedOrder] = useState<TrackedOrder | null>(null)
+  const [razorpayEnabled, setRazorpayEnabled] = useState(false)
+
+  useEffect(() => {
+    if (!isOpen || !tenant?.slug) return
+    let cancelled = false
+    fetchPublicStorePayments(tenant.slug)
+      .then((cfg) => {
+        if (cancelled) return
+        setRazorpayEnabled(Boolean(cfg.enabled))
+        if (cfg.enabled) {
+          setFormData((prev) =>
+            prev.paymentMethod === 'cod' ? prev : { ...prev, paymentMethod: 'razorpay' },
+          )
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRazorpayEnabled(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, tenant?.slug])
 
   if (!isOpen) return null
 
@@ -2819,18 +2851,51 @@ function CheckoutModal({
     setPlacing(true)
     setCheckoutError(null)
 
-    const paymentMethod =
-      formData.paymentMethod === 'cod' ? 'COD' : formData.paymentMethod === 'card' ? 'Card' : 'UPI'
+    const cartItems = cart.map((i) => ({
+      productId: i.product.id,
+      quantity: i.quantity,
+      size: i.selectedSize,
+      lining: i.selectedLining,
+      zip: i.selectedZip,
+      length: i.selectedLength,
+    }))
+
+    let paymentMethod =
+      formData.paymentMethod === 'cod'
+        ? 'COD'
+        : formData.paymentMethod === 'razorpay'
+          ? 'Razorpay'
+          : formData.paymentMethod === 'card'
+            ? 'Card'
+            : 'UPI'
+
+    let razorpayPayload:
+      | { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
+      | undefined
+
+    if (formData.paymentMethod === 'razorpay' || (razorpayEnabled && formData.paymentMethod !== 'cod' && ['upi', 'card'].includes(formData.paymentMethod))) {
+      try {
+        paymentMethod = 'Razorpay'
+        razorpayPayload = await payStorefrontWithRazorpay({
+          slug: tenant.slug,
+          brandName,
+          items: cartItems,
+          discountCode: discountCode || undefined,
+          prefill: {
+            name: formData.name,
+            email: formData.email,
+            contact: formData.phone,
+          },
+        })
+      } catch (err: any) {
+        setCheckoutError(err?.message || 'Online payment was not completed.')
+        setPlacing(false)
+        return
+      }
+    }
 
     const remote = await submitStorefrontOrder(tenant.slug, {
-      items: cart.map((i) => ({
-        productId: i.product.id,
-        quantity: i.quantity,
-        size: i.selectedSize,
-        lining: i.selectedLining,
-        zip: i.selectedZip,
-        length: i.selectedLength,
-      })),
+      items: cartItems,
       shippingAddress: {
         name: formData.name,
         phone: formData.phone,
@@ -2842,6 +2907,7 @@ function CheckoutModal({
       customerEmail: formData.email,
       paymentMethod,
       discountCode: discountCode || undefined,
+      ...razorpayPayload,
     })
 
     if (!remote.ok) {
@@ -3006,27 +3072,66 @@ function CheckoutModal({
               </div>
 
               <div className="space-y-3">
-                <label className={`block border p-4 cursor-pointer transition-all ${
-                  formData.paymentMethod === 'upi' ? 'border-black bg-stone-50' : 'border-black/20'
-                }`}>
-                  <div className="flex items-center gap-3 font-bold text-sm text-black">
-                    <input
-                      type="radio"
-                      name="payment"
-                      checked={formData.paymentMethod === 'upi'}
-                      onChange={() => setFormData({ ...formData, paymentMethod: 'upi' })}
-                    />
-                    <span>Instant UPI / Google Pay / PhonePe / Paytm</span>
-                    <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 ml-auto">
-                      RECOMMENDED
-                    </span>
-                  </div>
-                  {formData.paymentMethod === 'upi' && (
-                    <p className="text-xs text-black/60 mt-2 pl-6">
-                      Pay instantly via GPay, PhonePe, or Scan QR Code at delivery.
-                    </p>
-                  )}
-                </label>
+                {razorpayEnabled ? (
+                  <label className={`block border p-4 cursor-pointer transition-all ${
+                    formData.paymentMethod === 'razorpay' ? 'border-black bg-stone-50' : 'border-black/20'
+                  }`}>
+                    <div className="flex items-center gap-3 font-bold text-sm text-black">
+                      <input
+                        type="radio"
+                        name="payment"
+                        checked={formData.paymentMethod === 'razorpay'}
+                        onChange={() => setFormData({ ...formData, paymentMethod: 'razorpay' })}
+                      />
+                      <span>Pay online (UPI / Cards / Net Banking)</span>
+                      <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 ml-auto">
+                        SECURE
+                      </span>
+                    </div>
+                    {formData.paymentMethod === 'razorpay' && (
+                      <p className="text-xs text-black/60 mt-2 pl-6">
+                        Pay securely via Razorpay. Payment goes directly to this store.
+                      </p>
+                    )}
+                  </label>
+                ) : (
+                  <>
+                    <label className={`block border p-4 cursor-pointer transition-all ${
+                      formData.paymentMethod === 'upi' ? 'border-black bg-stone-50' : 'border-black/20'
+                    }`}>
+                      <div className="flex items-center gap-3 font-bold text-sm text-black">
+                        <input
+                          type="radio"
+                          name="payment"
+                          checked={formData.paymentMethod === 'upi'}
+                          onChange={() => setFormData({ ...formData, paymentMethod: 'upi' })}
+                        />
+                        <span>Instant UPI / Google Pay / PhonePe / Paytm</span>
+                        <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 ml-auto">
+                          RECOMMENDED
+                        </span>
+                      </div>
+                      {formData.paymentMethod === 'upi' && (
+                        <p className="text-xs text-black/60 mt-2 pl-6">
+                          Pay instantly via GPay, PhonePe, or Scan QR Code at delivery.
+                        </p>
+                      )}
+                    </label>
+                    <label className={`block border p-4 cursor-pointer transition-all ${
+                      formData.paymentMethod === 'card' ? 'border-black bg-stone-50' : 'border-black/20'
+                    }`}>
+                      <div className="flex items-center gap-3 font-bold text-sm text-black">
+                        <input
+                          type="radio"
+                          name="payment"
+                          checked={formData.paymentMethod === 'card'}
+                          onChange={() => setFormData({ ...formData, paymentMethod: 'card' })}
+                        />
+                        <span>Credit Card / Debit Card / Net Banking</span>
+                      </div>
+                    </label>
+                  </>
+                )}
 
                 <label className={`block border p-4 cursor-pointer transition-all ${
                   formData.paymentMethod === 'cod' ? 'border-black bg-stone-50' : 'border-black/20'
@@ -3045,20 +3150,6 @@ function CheckoutModal({
                       Pay cash to courier executive upon delivery.
                     </p>
                   )}
-                </label>
-
-                <label className={`block border p-4 cursor-pointer transition-all ${
-                  formData.paymentMethod === 'card' ? 'border-black bg-stone-50' : 'border-black/20'
-                }`}>
-                  <div className="flex items-center gap-3 font-bold text-sm text-black">
-                    <input
-                      type="radio"
-                      name="payment"
-                      checked={formData.paymentMethod === 'card'}
-                      onChange={() => setFormData({ ...formData, paymentMethod: 'card' })}
-                    />
-                    <span>Credit Card / Debit Card / Net Banking</span>
-                  </div>
                 </label>
               </div>
 
@@ -4010,10 +4101,42 @@ function AccountDrawer({
                           </span>
                         </div>
 
-                        <div className="bg-stone-50 p-3 text-xs flex justify-between">
-                          <span>Courier: <strong className="text-black">{lookupResult.courier}</strong> (AWB: {lookupResult.awb})</span>
+                        <div className="bg-stone-50 p-3 text-xs flex justify-between gap-3 flex-wrap">
+                          <span>Courier: <strong className="text-black">{lookupResult.courier || '—'}</strong> (AWB: {lookupResult.awb || '—'})</span>
                           <span className="font-bold text-emerald-700">{lookupResult.estimatedDelivery}</span>
                         </div>
+
+                        {lookupResult.liveTracking?.found && (
+                          <div className="border border-emerald-200 bg-emerald-50/70 p-3 space-y-2 text-xs">
+                            <p className="font-bold text-emerald-900 uppercase tracking-wider text-[10px]">Live courier status</p>
+                            <p className="text-black">
+                              <strong>{lookupResult.liveTracking.status || 'In transit'}</strong>
+                              {lookupResult.liveTracking.currentLocation
+                                ? ` · ${lookupResult.liveTracking.currentLocation}`
+                                : ''}
+                            </p>
+                            {lookupResult.liveTracking.trackingUrl && (
+                              <a
+                                href={lookupResult.liveTracking.trackingUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-emerald-800 underline font-semibold"
+                              >
+                                Open courier tracking page →
+                              </a>
+                            )}
+                            {Array.isArray(lookupResult.liveTracking.checkpoints) &&
+                              lookupResult.liveTracking.checkpoints.length > 0 && (
+                                <ul className="space-y-1 pt-1 border-t border-emerald-200/80">
+                                  {lookupResult.liveTracking.checkpoints.slice(0, 6).map((cp, i) => (
+                                    <li key={i} className="text-[11px] text-black/70">
+                                      {[cp.time, cp.location, cp.activity].filter(Boolean).join(' · ')}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                          </div>
+                        )}
 
                         {/* Timeline */}
                         <div className="pt-2 pl-4 space-y-4 border-l-2 border-black/20">

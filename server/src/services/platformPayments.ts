@@ -93,14 +93,17 @@ export function subscriptionAmountPaise(planId: unknown, cycle: 'monthly' | 'yea
   }
 }
 
-export async function createRazorpayOrder(params: {
-  amountPaise: number
-  receipt: string
-  notes?: Record<string, string>
-}): Promise<{ id: string; amount: number; currency: string; receipt: string }> {
+export async function createRazorpayOrderWithKeys(
+  keys: { keyId: string; keySecret: string },
+  params: {
+    amountPaise: number
+    receipt: string
+    notes?: Record<string, string>
+  },
+): Promise<{ id: string; amount: number; currency: string; receipt: string }> {
   if (params.amountPaise <= 0) throw new Error('Amount must be greater than zero.')
-  const cfg = await getPlatformPaymentConfig()
-  const auth = Buffer.from(`${cfg.razorpayKeyId}:${cfg.razorpayKeySecret}`).toString('base64')
+  if (!keys.keyId || !keys.keySecret) throw new Error('Razorpay keys are not configured.')
+  const auth = Buffer.from(`${keys.keyId}:${keys.keySecret}`).toString('base64')
   const res = await fetch('https://api.razorpay.com/v1/orders', {
     method: 'POST',
     headers: {
@@ -114,7 +117,13 @@ export async function createRazorpayOrder(params: {
       notes: params.notes || {},
     }),
   })
-  const data = (await res.json().catch(() => ({}))) as { id?: string; amount?: number; currency?: string; receipt?: string; error?: { description?: string } }
+  const data = (await res.json().catch(() => ({}))) as {
+    id?: string
+    amount?: number
+    currency?: string
+    receipt?: string
+    error?: { description?: string }
+  }
   if (!res.ok || !data.id) {
     throw new Error(data.error?.description || 'Could not create Razorpay order.')
   }
@@ -126,19 +135,38 @@ export async function createRazorpayOrder(params: {
   }
 }
 
+export async function createRazorpayOrder(params: {
+  amountPaise: number
+  receipt: string
+  notes?: Record<string, string>
+}): Promise<{ id: string; amount: number; currency: string; receipt: string }> {
+  const cfg = await getPlatformPaymentConfig()
+  return createRazorpayOrderWithKeys(
+    { keyId: cfg.razorpayKeyId, keySecret: cfg.razorpayKeySecret },
+    params,
+  )
+}
+
+export function verifyRazorpaySignatureWithSecret(
+  keySecret: string,
+  payload: { orderId: string; paymentId: string; signature: string },
+): boolean {
+  const body = `${payload.orderId}|${payload.paymentId}`
+  const expected = crypto.createHmac('sha256', keySecret).update(body).digest('hex')
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(payload.signature || '')))
+  } catch {
+    return false
+  }
+}
+
 export async function verifyRazorpaySignature(payload: {
   orderId: string
   paymentId: string
   signature: string
 }): Promise<boolean> {
   const cfg = await getPlatformPaymentConfig()
-  const body = `${payload.orderId}|${payload.paymentId}`
-  const expected = crypto.createHmac('sha256', cfg.razorpayKeySecret).update(body).digest('hex')
-  try {
-    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(String(payload.signature || '')))
-  } catch {
-    return false
-  }
+  return verifyRazorpaySignatureWithSecret(cfg.razorpayKeySecret, payload)
 }
 
 export function publicPaymentConfig(cfg: PlatformPaymentConfig) {

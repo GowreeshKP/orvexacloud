@@ -979,13 +979,19 @@ function ClientLeadsCRM({ onSwitchView }: { onSwitchView: (v: AdminView) => void
                   </td>
                   <td className="actions">
                     <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                      <a
-                        href={`mailto:${app.ownerEmail}?subject=Welcome to Orvexa Cloud - ${app.brandName} Storefront`}
-                        className="btn btn-outline btn-sm"
-                      >
-                        <Mail size={14} strokeWidth={2.1} />
-                        Email
-                      </a>
+                      {app.status === 'approved' && app.requestedSlug && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={async () => {
+                            const result = await resendTenantWelcomeEmail(app.requestedSlug!)
+                            window.alert(result.message)
+                          }}
+                        >
+                          <Mail size={14} strokeWidth={2.1} />
+                          Send welcome email
+                        </button>
+                      )}
                       {app.phone && (
                         <a
                           href={`https://wa.me/${app.phone.replace(/[^0-9]/g, '')}?text=Hello%20${encodeURIComponent(app.ownerName || '')},%20thank%20you%20for%20applying%20for%20${encodeURIComponent(app.brandName)}%20on%20Orvexa%20Cloud!`}

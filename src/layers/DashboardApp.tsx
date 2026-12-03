@@ -17,6 +17,14 @@ import { PLAN_CATALOG, formatPlanPrice, normalizePlanId, planAllowsStorefrontStu
 import { sellerPortalUrl, storefrontUrl } from '@/lib/store-urls'
 import { fetchStoreAnalytics, fetchDomainConfig, saveCustomDomain } from '@/api/storefront-analytics'
 import { fetchTenantBilling, payTenantSubscription, type TenantBillingSummary } from '@/api/tenant-billing'
+import {
+  fetchStoreCourierSettings,
+  fetchStorePaymentSettings,
+  saveStoreCourierSettings,
+  saveStorePaymentSettings,
+  type StoreCourierSettings,
+  type StorePaymentSettings,
+} from '@/api/store-commerce-settings'
 import { storeInbox, STORE_INBOX_EVENT, type NewsletterSubscriber, type StoreMessage } from '@/api/store-messages'
 import SellerLogin, { StoreDashboardGate } from '@/components/auth/SellerLogin'
 import PortalView from '@/components/platform/PortalView'
@@ -3525,8 +3533,286 @@ Owner: ${tenant.ownerName}
         <CustomDomainPanel slug={tenant.slug} current={tenant.customDomain || ''} verified={Boolean(tenant.customDomainVerified)} onSaved={() => refreshTenant()} onToast={onToast} />
       </div>
 
+      <StorePaymentsPanel slug={tenant.slug} onToast={onToast} />
+      <StoreCourierPanel slug={tenant.slug} onToast={onToast} />
+
       <TenantSubscriptionBilling tenant={tenant} onToast={onToast} onPaid={() => refreshTenant()} />
 
+    </div>
+  )
+}
+
+function StorePaymentsPanel({ slug, onToast }: { slug: string; onToast: (msg: string) => void }) {
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [settings, setSettings] = useState<StorePaymentSettings | null>(null)
+  const [keyId, setKeyId] = useState('')
+  const [keySecret, setKeySecret] = useState('')
+  const [enabled, setEnabled] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    fetchStorePaymentSettings(slug)
+      .then((data) => {
+        if (cancelled) return
+        setSettings(data)
+        setKeyId(data.razorpayKeyId || '')
+        setEnabled(Boolean(data.enabled))
+      })
+      .catch((err: Error) => {
+        if (!cancelled) onToast(err.message || 'Could not load payment settings.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [slug, onToast])
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const data = await saveStorePaymentSettings(slug, {
+        razorpayKeyId: keyId.trim(),
+        razorpayKeySecret: keySecret.trim() || undefined,
+        enabled,
+      })
+      setSettings(data)
+      setKeySecret('')
+      setEnabled(Boolean(data.enabled))
+      onToast('Store Razorpay keys saved. Customers can pay you directly at checkout.')
+    } catch (err: any) {
+      onToast(err?.message || 'Could not save payment settings.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-xl p-6 border border-black/8 shadow-sm">
+      <div className="flex items-start justify-between gap-4 mb-4">
+        <div>
+          <h3 className="text-sm font-bold tracking-wider uppercase text-black/50">Store Order Payments (Razorpay)</h3>
+          <p className="text-xs text-black/50 mt-1 max-w-2xl">
+            Add your own Razorpay Key ID and Secret. Checkout payments go to your Razorpay account — Orvexa does not collect order money.
+          </p>
+        </div>
+        <span className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-md ${
+          settings?.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-stone-100 text-stone-500'
+        }`}>
+          {loading ? '…' : settings?.enabled ? 'Online pay on' : 'Online pay off'}
+        </span>
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-black/40">Loading payment settings…</p>
+      ) : (
+        <form onSubmit={handleSave} className="space-y-4 max-w-xl">
+          <label className="flex items-center gap-2 text-xs font-semibold text-black cursor-pointer">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+              className="rounded border-black/20"
+            />
+            Enable Razorpay checkout on my storefront
+          </label>
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">Razorpay Key ID</label>
+            <input
+              value={keyId}
+              onChange={(e) => setKeyId(e.target.value)}
+              placeholder="rzp_live_… or rzp_test_…"
+              className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs font-mono outline-none"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">
+              Razorpay Key Secret {settings?.hasSecret ? `(saved: ${settings.razorpayKeySecretMasked})` : ''}
+            </label>
+            <input
+              type="password"
+              value={keySecret}
+              onChange={(e) => setKeySecret(e.target.value)}
+              placeholder={settings?.hasSecret ? 'Leave blank to keep current secret' : 'Enter key secret'}
+              className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs font-mono outline-none"
+              autoComplete="new-password"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="bg-black hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-widest px-5 py-2.5 rounded-xl cursor-pointer"
+          >
+            {saving ? 'Saving…' : 'Save payment keys'}
+          </button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function StoreCourierPanel({ slug, onToast }: { slug: string; onToast: (msg: string) => void }) {
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [settings, setSettings] = useState<StoreCourierSettings | null>(null)
+  const [provider, setProvider] = useState<'shiprocket' | 'manual' | 'custom'>('manual')
+  const [apiEmail, setApiEmail] = useState('')
+  const [apiPassword, setApiPassword] = useState('')
+  const [apiToken, setApiToken] = useState('')
+  const [trackingUrlTemplate, setTrackingUrlTemplate] = useState('')
+  const [enabled, setEnabled] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    fetchStoreCourierSettings(slug)
+      .then((data) => {
+        if (cancelled) return
+        setSettings(data)
+        setProvider(data.provider || 'manual')
+        setApiEmail(data.apiEmail || '')
+        setTrackingUrlTemplate(data.trackingUrlTemplate || '')
+        setEnabled(Boolean(data.enabled))
+      })
+      .catch((err: Error) => {
+        if (!cancelled) onToast(err.message || 'Could not load courier settings.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [slug, onToast])
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const data = await saveStoreCourierSettings(slug, {
+        provider,
+        apiEmail: apiEmail.trim(),
+        apiPassword: apiPassword.trim() || undefined,
+        apiToken: apiToken.trim() || undefined,
+        trackingUrlTemplate: trackingUrlTemplate.trim(),
+        enabled,
+      })
+      setSettings(data)
+      setApiPassword('')
+      setApiToken('')
+      onToast('Courier tracking settings saved. Customers can track shipped orders with live courier status.')
+    } catch (err: any) {
+      onToast(err?.message || 'Could not save courier settings.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="bg-white rounded-xl p-6 border border-black/8 shadow-sm">
+      <div className="flex items-start justify-between gap-4 mb-4">
+        <div>
+          <h3 className="text-sm font-bold tracking-wider uppercase text-black/50">Courier Tracking API</h3>
+          <p className="text-xs text-black/50 mt-1 max-w-2xl">
+            After you confirm an order and set the AWB, customers see live courier status. Shiprocket uses email + password; or paste a tracking URL with {'{awb}'}.
+          </p>
+        </div>
+        <span className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-md ${
+          settings?.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-stone-100 text-stone-500'
+        }`}>
+          {loading ? '…' : settings?.enabled ? 'Live track on' : 'Live track off'}
+        </span>
+      </div>
+
+      {loading ? (
+        <p className="text-xs text-black/40">Loading courier settings…</p>
+      ) : (
+        <form onSubmit={handleSave} className="space-y-4 max-w-xl">
+          <label className="flex items-center gap-2 text-xs font-semibold text-black cursor-pointer">
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+              className="rounded border-black/20"
+            />
+            Enable live courier tracking for customers
+          </label>
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">Provider</label>
+            <select
+              value={provider}
+              onChange={(e) => setProvider(e.target.value as 'shiprocket' | 'manual' | 'custom')}
+              className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs outline-none"
+            >
+              <option value="shiprocket">Shiprocket</option>
+              <option value="manual">Manual / tracking URL only</option>
+              <option value="custom">Custom (token + tracking URL)</option>
+            </select>
+          </div>
+          {provider === 'shiprocket' && (
+            <>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">Shiprocket API email</label>
+                <input
+                  value={apiEmail}
+                  onChange={(e) => setApiEmail(e.target.value)}
+                  className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs outline-none"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">
+                  Shiprocket API password {settings?.hasPassword ? '(saved)' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={apiPassword}
+                  onChange={(e) => setApiPassword(e.target.value)}
+                  placeholder={settings?.hasPassword ? 'Leave blank to keep current password' : 'API password'}
+                  className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs outline-none"
+                  autoComplete="new-password"
+                />
+              </div>
+            </>
+          )}
+          {provider === 'custom' && (
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">
+                API token {settings?.hasToken ? '(saved)' : ''}
+              </label>
+              <input
+                type="password"
+                value={apiToken}
+                onChange={(e) => setApiToken(e.target.value)}
+                placeholder={settings?.hasToken ? 'Leave blank to keep current token' : 'Bearer token'}
+                className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs font-mono outline-none"
+                autoComplete="new-password"
+              />
+            </div>
+          )}
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-bold uppercase tracking-wider text-black/50">
+              Tracking URL template (optional — use {'{awb}'})
+            </label>
+            <input
+              value={trackingUrlTemplate}
+              onChange={(e) => setTrackingUrlTemplate(e.target.value)}
+              placeholder="https://courier.example/track/{awb}"
+              className="w-full bg-stone-50 border border-black/15 focus:border-black rounded-xl px-4 py-2.5 text-xs font-mono outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="bg-black hover:bg-stone-800 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-widest px-5 py-2.5 rounded-xl cursor-pointer"
+          >
+            {saving ? 'Saving…' : 'Save courier settings'}
+          </button>
+        </form>
+      )}
     </div>
   )
 }
