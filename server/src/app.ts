@@ -242,13 +242,16 @@ export function createApp() {
 
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
+    const mailOn = emailConfigured()
     res.json({
       status: 'healthy',
       platform: 'Orvexa Tech Multi-Tenant Engine',
       timestamp: new Date().toISOString(),
       runtime: process.env.VERCEL ? 'vercel-serverless' : 'node',
       signupIntake: process.env.SIGNUP_SIGNING_SECRETS ? 'on' : 'off',
-      decisionEmail: emailConfigured() ? 'on' : 'off',
+      decisionEmail: mailOn ? 'on' : 'off',
+      mailHasApiKey: Boolean(process.env.RESEND_API_KEY?.trim()),
+      mailHasFrom: Boolean(process.env.MAIL_FROM?.trim()),
       platformPayments: 'on',
     })
   })

@@ -29,7 +29,12 @@ import {
   sendSubscriptionReminders,
   syncSubscriptionStatuses,
 } from '../services/tenantSubscriptions.js'
-import { sendEmail } from '../services/mailer.js'
+import {
+  mailConfigStatus,
+  mailFailUserMessage,
+  sendEmail,
+  sendEmailDetailed,
+} from '../services/mailer.js'
 import {
   buildWelcomeCredentialsText,
   supportContactEmail,
@@ -897,7 +902,7 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
     }
 
     const plan = PLAN_CATALOG[normalizePlanId(tenant.plan)]
-    const welcomeEmailSent = await sendEmail({
+    const mailResult = await sendEmailDetailed({
       to: tenant.ownerEmail,
       subject: `${tenant.brandName} — your Orvexa Cloud access details`,
       idempotencyKey: `welcome-${slug}-${Date.now()}`,
@@ -911,6 +916,7 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
         reference: tenant.id,
       }),
     })
+    const welcomeEmailSent = mailResult.ok
 
     await getAuditLogModel(masterDb).create({
       id: `log_${crypto.randomUUID()}`,
@@ -924,7 +930,7 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
       severity: welcomeEmailSent ? 'info' : 'warning',
       details: welcomeEmailSent
         ? `Welcome credentials email sent to ${tenant.ownerEmail} for ${tenant.brandName}.`
-        : `Welcome credentials email was not sent (mail provider off or refused) for ${tenant.brandName}.`,
+        : `Welcome credentials email was not sent (${mailResult.reason || 'unknown'}${mailResult.detail ? `: ${mailResult.detail}` : ''}) for ${tenant.brandName}.`,
       ipAddress: req.ip || '',
       userAgent: req.get('user-agent') || '',
     })
@@ -935,9 +941,12 @@ router.post('/tenants/:slug/welcome-email', async (req: Request, res: Response) 
       ownerEmail: tenant.ownerEmail,
       supportEmail: supportContactEmail(),
       workspaceUrl: accessLinks.dashboardUrl,
+      mailReason: mailResult.reason || null,
+      mailDetail: mailResult.detail || null,
+      mailStatus: mailConfigStatus(),
       message: welcomeEmailSent
         ? `Welcome email sent to ${tenant.ownerEmail}.`
-        : 'Welcome email was not sent. Check RESEND_API_KEY / MAIL_FROM.',
+        : mailFailUserMessage(mailResult),
     })
   } catch (err) {
     serverError(res, 'welcome email', err, 'Failed to send welcome email')
@@ -1216,6 +1225,71 @@ router.post('/audit-logs', async (req: Request, res: Response) => {
     res.status(201).json({ success: true, id: newLog.id })
   } catch (err) {
     serverError(res, 'record audit log', err, 'Failed to record audit log')
+  }
+})
+
+// ─────────────────────────────────────────────────────────
+// Mail delivery status + test (Resend)
+// ─────────────────────────────────────────────────────────
+router.get('/mail-status', requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    const status = mailConfigStatus()
+    res.json({
+      ...status,
+      decisionEmail: status.configured ? 'on' : 'off',
+      setup: {
+        renderService: 'orvexa-api-nskw (or your Render web service)',
+        steps: [
+          'Create/open https://resend.com → API Keys → create key',
+          'In Resend → Domains, verify mail.orvexacloud.in (or your sending domain)',
+          'Render → Environment: set RESEND_API_KEY = re_…',
+          'Render → Environment: set MAIL_FROM = Orvexa Cloud <hello@mail.orvexacloud.in> (must match verified domain)',
+          'Optional: PLATFORM_SUPPORT_EMAIL = sales@orvexatech.in',
+          'Save env vars and restart/redeploy the API service',
+          'Use “Send test email” below, then retry Welcome email',
+        ],
+      },
+    })
+  } catch (err) {
+    serverError(res, 'mail status', err, 'Failed to load mail status')
+  }
+})
+
+router.post('/mail-test', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const to =
+      optString(req.body?.to, 'to', 254)?.toLowerCase() ||
+      String(req.authUser?.email || '').trim().toLowerCase()
+    if (!to || !EMAIL_PATTERN.test(to)) {
+      throw new ValidationError('Provide a valid to email, or sign in with an admin email.')
+    }
+    const result = await sendEmailDetailed({
+      to,
+      subject: 'Orvexa Cloud — mail delivery test',
+      idempotencyKey: `mail-test-${to}-${Date.now()}`,
+      text: [
+        'This is a test email from Orvexa Cloud Super Admin.',
+        '',
+        `If you received this, RESEND_API_KEY and MAIL_FROM are working.`,
+        `From: ${mailConfigStatus().mailFrom || '(unset)'}`,
+        `Support: ${supportContactEmail()}`,
+        '',
+        'The Orvexa Cloud team',
+      ].join('\n'),
+    })
+    res.json({
+      ok: result.ok,
+      to,
+      reason: result.reason || null,
+      detail: result.detail || null,
+      httpStatus: result.httpStatus || null,
+      mailStatus: mailConfigStatus(),
+      message: result.ok
+        ? `Test email sent to ${to}.`
+        : mailFailUserMessage(result).replace(/^Welcome email was not sent/, 'Test email was not sent'),
+    })
+  } catch (err) {
+    serverError(res, 'mail test', err, 'Failed to send test email')
   }
 })
 

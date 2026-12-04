@@ -100,10 +100,24 @@ export default function EmbeddedStorefrontStudio({ onToast }: { onToast: (msg: s
   if (!slug) return null
   if (tenant && !planAllowsStorefrontStudio(tenant.plan)) {
     return (
-      <div className="callout" style={{ margin: 24 }}>
-        <span>
-          Storefront customise is included on <strong>Enterprise Plus</strong>. Upgrade your plan to open Studio.
-        </span>
+      <div
+        className="card card-pad"
+        style={{
+          margin: 24,
+          maxWidth: 560,
+          display: 'grid',
+          gap: 10,
+          alignContent: 'start',
+        }}
+      >
+        <p className="section-title" style={{ margin: 0 }}>Enterprise Plus · Storefront Studio</p>
+        <p className="card-sub" style={{ margin: 0, lineHeight: 1.5 }}>
+          Template customise, brand colours, and publish are included on <strong>Enterprise Plus</strong>.
+          Ask Super Admin to set this store’s plan to Enterprise Plus, then reopen Storefront.
+        </p>
+        <p className="muted small" style={{ margin: 0 }}>
+          Current plan: <strong>{tenant.plan || 'starter'}</strong>
+        </p>
       </div>
     )
   }

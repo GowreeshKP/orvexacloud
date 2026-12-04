@@ -1359,6 +1359,18 @@ function BillingManager() {
   const [payMeta, setPayMeta] = useState<{ masked?: string; source?: string; mode?: string; hasSecret?: boolean }>({})
   const [payBusy, setPayBusy] = useState(false)
   const [payMsg, setPayMsg] = useState<string | null>(null)
+  const [mailStatus, setMailStatus] = useState<{
+    configured?: boolean
+    hasApiKey?: boolean
+    hasMailFrom?: boolean
+    mailFrom?: string
+    supportEmail?: string
+    decisionEmail?: string
+    setup?: { steps?: string[] }
+  } | null>(null)
+  const [mailBusy, setMailBusy] = useState(false)
+  const [mailMsg, setMailMsg] = useState<string | null>(null)
+  const [mailTestTo, setMailTestTo] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -1366,20 +1378,32 @@ function BillingManager() {
       try {
         const token = await authService.getValidAdminToken()
         if (!token) return
-        const res = await fetch(`${resolveApiBase()}/admin/platform-payments`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (!res.ok || cancelled) return
-        const data = await res.json()
+        const [payRes, mailRes] = await Promise.all([
+          fetch(`${resolveApiBase()}/admin/platform-payments`, {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+          fetch(`${resolveApiBase()}/admin/mail-status`, {
+            headers: { Authorization: `Bearer ${token}` },
+          }),
+        ])
         if (cancelled) return
-        setPayKeyId(data.razorpayKeyId || '')
-        setPayUpi(data.upiVpa || '')
-        setPayMeta({
-          masked: data.razorpayKeySecretMasked,
-          source: data.source,
-          mode: data.mode,
-          hasSecret: data.hasSecret,
-        })
+        if (payRes.ok) {
+          const data = await payRes.json()
+          if (!cancelled) {
+            setPayKeyId(data.razorpayKeyId || '')
+            setPayUpi(data.upiVpa || '')
+            setPayMeta({
+              masked: data.razorpayKeySecretMasked,
+              source: data.source,
+              mode: data.mode,
+              hasSecret: data.hasSecret,
+            })
+          }
+        }
+        if (mailRes.ok) {
+          const data = await mailRes.json()
+          if (!cancelled) setMailStatus(data)
+        }
       } catch {
         /* ignore */
       }
@@ -1388,6 +1412,28 @@ function BillingManager() {
       cancelled = true
     }
   }, [])
+
+  const sendMailTest = async () => {
+    setMailBusy(true)
+    setMailMsg(null)
+    try {
+      const token = await authService.getValidAdminToken()
+      if (!token) throw new Error('Sign in again to test mail.')
+      const res = await fetch(`${resolveApiBase()}/admin/mail-test`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: mailTestTo.trim() || undefined }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not send test email.')
+      if (data.mailStatus) setMailStatus((prev) => ({ ...prev, ...data.mailStatus, decisionEmail: data.mailStatus.configured ? 'on' : 'off' }))
+      setMailMsg(data.message || (data.ok ? 'Test email sent.' : 'Test email failed.'))
+    } catch (err) {
+      setMailMsg(err instanceof Error ? err.message : 'Could not send test email.')
+    } finally {
+      setMailBusy(false)
+    }
+  }
 
   const savePlatformPayments = async () => {
     setPayBusy(true)
@@ -1431,9 +1477,65 @@ function BillingManager() {
       </div>
 
       <div className="card card-pad">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 10 }}>
+          <div>
+            <p className="section-title">Welcome / transactional email (Resend)</p>
+            <p className="card-sub" style={{ marginBottom: 0 }}>
+              Welcome emails need <code className="mono">RESEND_API_KEY</code> + verified <code className="mono">MAIL_FROM</code> on the Render API service.
+            </p>
+          </div>
+          <span className={`pill mono ${mailStatus?.configured ? 'leaf' : 'coral'}`}>
+            {mailStatus ? (mailStatus.configured ? 'mail on' : 'mail off') : '…'}
+          </span>
+        </div>
+        <div className="grid cols-3" style={{ marginBottom: 12 }}>
+          <div className="card" style={{ padding: 12 }}>
+            <p className="muted small">API key</p>
+            <p className="cell-main">{mailStatus?.hasApiKey ? 'Set on server' : 'Missing'}</p>
+          </div>
+          <div className="card" style={{ padding: 12 }}>
+            <p className="muted small">MAIL_FROM</p>
+            <p className="cell-main mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>{mailStatus?.mailFrom || '—'}</p>
+          </div>
+          <div className="card" style={{ padding: 12 }}>
+            <p className="muted small">Support reply</p>
+            <p className="cell-main mono" style={{ fontSize: 12 }}>{mailStatus?.supportEmail || 'sales@orvexatech.in'}</p>
+          </div>
+        </div>
+        {!mailStatus?.configured && (
+          <ol className="muted small" style={{ margin: '0 0 14px', paddingLeft: 18, lineHeight: 1.55 }}>
+            {(mailStatus?.setup?.steps || [
+              'Resend.com → create API key',
+              'Verify sending domain in Resend',
+              'Render Environment: RESEND_API_KEY + MAIL_FROM',
+              'Redeploy API, then Send test email',
+            ]).map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        )}
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'end' }}>
+          <div className="field" style={{ minWidth: 240, flex: 1 }}>
+            <label className="label" htmlFor="mail-test-to">Send test to</label>
+            <input
+              id="mail-test-to"
+              className="input mono"
+              value={mailTestTo}
+              onChange={(e) => setMailTestTo(e.target.value)}
+              placeholder="your@email.com (defaults to admin login)"
+            />
+          </div>
+          <button type="button" className="btn btn-outline btn-sm" disabled={mailBusy} onClick={() => void sendMailTest()}>
+            {mailBusy ? 'Sending…' : 'Send test email'}
+          </button>
+          {mailMsg && <span className="small muted" style={{ maxWidth: 420 }}>{mailMsg}</span>}
+        </div>
+      </div>
+
+      <div className="card card-pad">
         <p className="section-title">Platform Razorpay (tenant subscriptions)</p>
         <p className="card-sub" style={{ marginBottom: 14 }}>
-          Applicants register free (Starter, Growth Pro, or Enterprise Plus). After you approve a store, Starter / Growth Pro tenants pay from their dashboard with these keys. Enterprise Plus is custom-priced. No signup auto-pay.
+          Applicants register free (Starter, Growth Pro, or Enterprise Plus). After you approve a store, Starter / Growth Pro tenants pay from their dashboard with these keys. Enterprise Plus is custom-priced — open Storefront Studio to customise templates. No signup auto-pay.
           {payMeta.mode ? ` Mode: ${payMeta.mode}.` : ''}
           {payMeta.source ? ` Source: ${payMeta.source}.` : ''}
         </p>

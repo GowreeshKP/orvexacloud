@@ -882,8 +882,15 @@
 @media (max-width: 1240px) {
   .embedded-studio .gx{ grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); }
   .embedded-studio .gx.gx--inspecting{ grid-template-columns: minmax(160px, 210px) minmax(0, 1fr) minmax(240px, 300px); }
+  .embedded-studio .gx.gx--settings{ grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); }
+  .embedded-studio .gx.gx--settings.gx--inspecting{
+    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr) minmax(240px, 300px);
+  }
   .embedded-studio .color-row{ grid-template-columns: 36px minmax(0, 1fr); }
   .embedded-studio .color-row input.mono{ grid-column: 2; }
+  .embedded-studio .gallery__grid{ grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+  .embedded-studio .template-card__body{ width: 100%; }
+  .embedded-studio .template-card__body .btn{ width: 100%; justify-content: center; }
 }
 @media (max-width: 1100px) {
   .embedded-studio .topbar{ grid-template-columns: minmax(0, 1fr) auto; }
