@@ -3,7 +3,7 @@ import { fromOrvexaProducts, fromLegacyTheme, type Theme } from '@orvexa/theme'
 import { useTenant } from '@/context/TenantContext'
 import { apiClient } from '@/api/client'
 import { authService } from '@/api/auth'
-import { planAllowsStorefrontStudio } from '@/data/plans'
+import { tenantAllowsStorefrontStudio } from '@/data/plans'
 import { Studio } from '@/studio-editor/Studio'
 import { bindStudioApi } from '@/studio-editor/api'
 import '@/studio-editor/studio.css'
@@ -98,7 +98,7 @@ export default function EmbeddedStorefrontStudio({ onToast }: { onToast: (msg: s
   )
 
   if (!slug) return null
-  if (tenant && !planAllowsStorefrontStudio(tenant.plan)) {
+  if (tenant && !tenantAllowsStorefrontStudio(tenant)) {
     return (
       <div
         className="card card-pad"

@@ -254,6 +254,7 @@ function fromBackendTenant(t: Record<string, any>): TenantConfig {
     logo: t.logo || '',
     status: t.status || 'active',
     plan: normalizePlanId(t.plan),
+    storefrontStudioEnabled: Boolean(t.storefrontStudioEnabled),
     customDomain: t.customDomain || '',
     customDomainVerified: Boolean(t.customDomainVerified),
     customMongoUri: t.customMongoUri || undefined,
@@ -380,8 +381,25 @@ export function useAdminTenants(): {
 
   const changePlan = useCallback((id: string, plan: 'starter' | 'pro' | 'enterprise') => {
     mockStore.changePlan(id, plan)
-    refresh()
-  }, [refresh])
+    setTenants([...mockStore.getAllTenants()])
+    void (async () => {
+      try {
+        const res = await adminApiFetch(`/admin/tenants/${encodeURIComponent(id)}/plan`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ plan }),
+        })
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}))
+          setSyncError((err as { error?: string }).error || `Could not save plan (HTTP ${res.status}).`)
+          return
+        }
+        await syncFromBackend()
+      } catch {
+        setSyncError('Platform API unreachable. Plan change was not saved to the cloud.')
+      }
+    })()
+  }, [syncFromBackend])
 
   const provisionTenant = useCallback(
     async (data: {

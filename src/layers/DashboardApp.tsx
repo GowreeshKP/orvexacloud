@@ -13,7 +13,7 @@ import { authService, DEMO_MODE, type SellerSession } from '@/api/auth'
 import { mockStore } from '@/api/mock-store'
 import { auditLogger } from '@/api/audit-logger'
 import { API_BASE, apiFetch } from '@/api/base'
-import { PLAN_CATALOG, formatPlanPrice, normalizePlanId, planAllowsStorefrontStudio, storeAddress } from '@/data/plans'
+import { PLAN_CATALOG, formatPlanPrice, normalizePlanId, tenantAllowsStorefrontStudio, storeAddress } from '@/data/plans'
 import { sellerPortalUrl, storefrontUrl } from '@/lib/store-urls'
 import { fetchStoreAnalytics, fetchDomainConfig, saveCustomDomain } from '@/api/storefront-analytics'
 import { fetchTenantBilling, payTenantSubscription, type TenantBillingSummary } from '@/api/tenant-billing'
@@ -175,7 +175,7 @@ export default function DashboardApp() {
   }, [tenant?.id])
   const unreadOrders = allOrders.filter((o) => o.status === 'Processing').length
   const unreadMsgs = inboxMessages.filter((m) => !m.read).length
-  const canCustomiseStorefront = planAllowsStorefrontStudio(tenant?.plan)
+  const canCustomiseStorefront = tenantAllowsStorefrontStudio(tenant)
   const storeNavItems = STORE_NAV.filter((item) => item.id !== 'storefront' || canCustomiseStorefront)
 
   useEffect(() => {
@@ -503,7 +503,7 @@ function DashboardOverview({ onNavigate }: { onNavigate: (view: DashboardView) =
   const ySteps = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(maxBar * f))
 
   // Setup checklist (static demo items)
-  const canStudio = planAllowsStorefrontStudio(tenant?.plan)
+  const canStudio = tenantAllowsStorefrontStudio(tenant)
   const checklist = [
     { label: 'Add your first product', done: stats.orderCount > 0 || !isTemplate },
     ...(canStudio

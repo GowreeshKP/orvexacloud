@@ -29,6 +29,15 @@ export function planAllowsStorefrontStudio(plan: unknown): boolean {
   return normalizePlanId(plan) === 'enterprise'
 }
 
+/**
+ * Public /resolve hides billing `plan` (PII). Seller dashboards therefore rely on
+ * `storefrontStudioEnabled`, which Super Admin flips with the Enterprise Plus plan.
+ */
+export function tenantAllowsStorefrontStudio(tenant: { plan?: unknown; storefrontStudioEnabled?: boolean } | null | undefined): boolean {
+  if (!tenant) return false
+  return Boolean(tenant.storefrontStudioEnabled) || planAllowsStorefrontStudio(tenant.plan)
+}
+
 export function formatPlanPrice(pricePerMonth: number): string {
   return pricePerMonth > 0 ? `₹${pricePerMonth.toLocaleString('en-IN')}/mo` : 'Custom'
 }

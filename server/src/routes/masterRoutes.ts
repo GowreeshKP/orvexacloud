@@ -342,6 +342,44 @@ router.put('/tenants/:id/status', requireAdmin, async (req: Request, res: Respon
   }
 })
 
+// PUT update tenant plan — admin only. Enterprise Plus unlocks Storefront Studio templates.
+router.put('/tenants/:id/plan', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const plan = normalizePlanId(req.body?.plan)
+    if (!PLAN_CATALOG[plan]) {
+      res.status(400).json({ error: 'plan must be starter, pro, or enterprise' })
+      return
+    }
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const existing = await Tenant.findOne({ id: String(req.params.id) })
+    if (!existing) {
+      res.status(404).json({ error: 'Tenant not found' })
+      return
+    }
+    const pricePerMonth =
+      existing.subscription?.pricePerMonth && existing.subscription.pricePerMonth > 0
+        ? existing.subscription.pricePerMonth
+        : PLAN_CATALOG[plan].pricePerMonth
+    const updated = await Tenant.findOneAndUpdate(
+      { id: String(req.params.id) },
+      {
+        $set: {
+          plan,
+          'subscription.plan': plan,
+          'subscription.pricePerMonth': pricePerMonth,
+          // Public resolve hides `plan`; Studio nav unlocks via this flag.
+          storefrontStudioEnabled: plan === 'enterprise',
+        },
+      },
+      { new: true },
+    )
+    res.json(updated)
+  } catch (err) {
+    serverError(res, 'tenant plan', err, 'Failed to update tenant plan')
+  }
+})
+
 // GET all applications
 router.get('/applications', async (req: Request, res: Response) => {
   try {
