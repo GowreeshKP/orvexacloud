@@ -248,6 +248,10 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  /* Size against the seller-portal main pane, not the whole browser window
+     (dashboard chrome already eats ~240px). */
+  container-type: inline-size;
+  container-name: oxs-studio;
 }
 /* Body-level overlay host for Publish / logo / template dialogs (escapes transformed shell). */
 .embedded-studio.oxs-studio-overlay{
@@ -602,6 +606,56 @@
 }
 .embedded-studio .gx.gx--settings.gx--inspecting{
   grid-template-columns: minmax(240px, 300px) minmax(0, 1fr) minmax(280px, 340px);
+}
+/* Mid-width seller portal: shrink Design/Categories pane so the canvas stays readable.
+   Selectors are relative to the studio container (no .embedded-studio prefix). */
+@container oxs-studio (max-width: 980px) {
+  .gx.gx--settings{
+    grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
+  }
+  .gx.gx--settings.gx--inspecting{
+    grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(240px, 280px);
+  }
+  .topbar__actions .save-state{ display: none; }
+}
+/* Narrow portal pane: stack rail + panels (viewport media alone is wrong inside dashboard). */
+@container oxs-studio (max-width: 760px) {
+  .workspace,
+  .workspace--grapes{ grid-template-columns: 1fr; }
+  .rail{
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .rail button{ flex: 1; min-width: 68px; }
+  .gx,
+  .gx.gx--settings,
+  .gx.gx--inspecting,
+  .gx.gx--settings.gx--inspecting{
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 42vh) minmax(0, 1fr);
+  }
+  .gx-left{
+    max-height: min(42vh, 360px);
+    border-right: 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .gx-stage{ min-height: 38vh; order: 2; }
+  .gx-right.inspector{
+    order: 3;
+    width: 100%;
+    max-height: min(36vh, 280px);
+    border-left: 0;
+    border-top: 1px solid var(--line-soft);
+  }
+  .topbar{
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'brand actions' 'center center';
+  }
+  .topbar__brand{ grid-area: brand; }
+  .topbar__center{ grid-area: center; justify-self: start; }
+  .topbar__actions{ grid-area: actions; }
 }
 .embedded-studio .gx-left{ background: var(--surface); border-right: 1px solid var(--line-soft); overflow-x: hidden; overflow-y: auto; min-height: 0; min-width: 0; overscroll-behavior: contain; }
 .embedded-studio .panel--design{

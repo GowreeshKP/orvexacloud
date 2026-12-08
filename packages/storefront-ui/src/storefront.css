@@ -21,7 +21,7 @@
 .oxs-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- type */
-.oxs-display, .oxs-heading { font-family: var(--oxs-font-display); font-weight: 600; line-height: 1.08; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.oxs-display, .oxs-heading { font-family: var(--oxs-font-display); font-weight: 600; line-height: 1.08; margin: 0; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; max-width: 100%; }
 .oxs-display { font-size: clamp(2.2rem, 7.5cqi, 5.2rem); }
 .oxs-display--page { font-size: clamp(2rem, 5.5cqi, 3.6rem); }
 .oxs-heading { font-size: clamp(1.5rem, 3.6cqi, 2.4rem); }
@@ -66,7 +66,7 @@
 .oxs-ticker:hover .oxs-ticker__track { animation-play-state: paused; }
 @keyframes oxs-ticker { to { transform: translateX(-50%); } }
 .oxs-header__bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.7rem var(--oxs-edge); min-height: 64px; }
-.oxs-logo { font: 700 1.25rem/1 var(--oxs-font-display); text-decoration: none; margin-right: auto; color: inherit; }
+.oxs-logo { font: 700 1.25rem/1 var(--oxs-font-display); text-decoration: none; margin-right: auto; color: inherit; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .oxs-logo-img { max-height: 44px; width: auto; }
 .oxs-nav { display: none; align-items: center; gap: 1.75rem; }
 .oxs-nav > a, .oxs-dropdown > summary { text-decoration: none; font-weight: 500; font-size: 0.95rem; color: inherit; }
@@ -120,7 +120,7 @@
 
 /* ---------- hero */
 .oxs-hero { display: grid; }
-.oxs-hero__copy { padding: var(--oxs-block) var(--oxs-edge); display: grid; gap: 1.1rem; align-content: center; justify-items: start; }
+.oxs-hero__copy { padding: var(--oxs-block) var(--oxs-edge); display: grid; gap: 1.1rem; align-content: center; justify-items: start; min-width: 0; max-width: 100%; }
 .oxs-hero__eyebrow { margin: 0; color: var(--oxs-accent); font-weight: 600; }
 .oxs-hero__sub { margin: 0; max-width: 46ch; font-size: 1.1rem; color: var(--oxs-muted); }
 .oxs-hero__photo { aspect-ratio: 4 / 3; }
@@ -132,7 +132,7 @@
 .oxs-hero--full-bleed .oxs-hero__sub { color: rgb(255 255 255 / 0.88); }
 .oxs-hero--full-bleed .oxs-hero__eyebrow { color: #fff; }
 .oxs-hero--full-bleed .oxs-button--secondary, .oxs-btn-underline .oxs-hero--full-bleed .oxs-button { color: #fff; }
-.oxs-hero--editorial .oxs-display { font-size: clamp(2.8rem, 11cqi, 8.5rem); line-height: 0.98; max-width: 14ch; }
+.oxs-hero--editorial .oxs-display { font-size: clamp(2.4rem, 9cqi, 7rem); line-height: 0.98; max-width: min(14ch, 100%); }
 .oxs-hero--editorial .oxs-hero__photo { aspect-ratio: 21 / 9; order: 2; }
 .oxs-hero--triptych .oxs-hero__tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .oxs-hero--triptych .oxs-hero__tiles .oxs-photo { height: clamp(15rem, 34cqi, 28rem); min-height: 0; }
