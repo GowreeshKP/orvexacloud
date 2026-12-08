@@ -45,6 +45,22 @@ const NAV_GROUPS = [
 
 type AdminView = 'dashboard' | 'applications' | 'leads' | 'stores' | 'billing' | 'domains' | 'audit'
 
+const ADMIN_VIEWS: AdminView[] = ['dashboard', 'applications', 'leads', 'stores', 'billing', 'domains', 'audit']
+
+function parseAdminView(raw: string | null | undefined): AdminView | null {
+  const id = String(raw || '').replace(/^#/, '').trim().toLowerCase()
+  return (ADMIN_VIEWS as string[]).includes(id) ? (id as AdminView) : null
+}
+
+function readInitialAdminView(): AdminView {
+  if (typeof window === 'undefined') return 'dashboard'
+  return (
+    parseAdminView(window.location.hash) ||
+    parseAdminView(sessionStorage.getItem('orvexa_admin_view')) ||
+    'dashboard'
+  )
+}
+
 function getNavLabel(id: AdminView): string {
   for (const g of NAV_GROUPS) {
     for (const item of g.items) {
@@ -97,7 +113,7 @@ function Sparkline({ data, color = '#6366f1' }: { data: number[]; color?: string
 // ── Root component ────────────────────────────────────────────────────────────
 export default function AdminApp() {
   const [session, setSession] = useState<AdminSession | null>(() => authService.getAdminSession())
-  const [activeView, setActiveView] = useState<AdminView>('dashboard')
+  const [activeView, setActiveView] = useState<AdminView>(() => readInitialAdminView())
   const [isProvisionModalOpen, setIsProvisionModalOpen] = useState(false)
   const [adminToast, setAdminToast] = useState<string | null>(null)
   const [navOpen, setNavOpen] = useState(false)
@@ -116,6 +132,30 @@ export default function AdminApp() {
       setIsResetOpen(true)
     }
   }, [])
+
+  // Keep the current section across refresh (hash + sessionStorage).
+  useEffect(() => {
+    if (!session) return
+    try {
+      sessionStorage.setItem('orvexa_admin_view', activeView)
+    } catch {
+      /* ignore */
+    }
+    const nextHash = activeView === 'dashboard' ? '' : `#${activeView}`
+    if (window.location.hash !== nextHash) {
+      const url = `${window.location.pathname}${window.location.search}${nextHash}`
+      window.history.replaceState(null, '', url)
+    }
+  }, [activeView, session])
+
+  useEffect(() => {
+    const onHash = () => {
+      const fromHash = parseAdminView(window.location.hash)
+      if (fromHash && fromHash !== activeView) setActiveView(fromHash)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [activeView])
 
   useEffect(() => {
     document.title = session ? 'Orvexa Admin Portal' : 'Sign In | Orvexa Admin Portal'

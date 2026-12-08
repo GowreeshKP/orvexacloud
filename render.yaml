@@ -45,7 +45,7 @@ services:
       - key: RESEND_API_KEY
         sync: false
       - key: MAIL_FROM
-        value: Orvexa Cloud <hello@mail.orvexacloud.in>
+        value: Orvexa Cloud <hello@orvexacloud.in>
       - key: MAIL_REPLY_TO
         value: support@orvexacloud.in
       - key: PLATFORM_SUPPORT_EMAIL

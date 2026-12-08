@@ -100,6 +100,22 @@ const NAV_ITEMS = [...PRIMARY_NAV, ...STORE_NAV] as const
 
 type DashboardView = (typeof NAV_ITEMS)[number]['id']
 
+const DASHBOARD_VIEWS = NAV_ITEMS.map((item) => item.id) as DashboardView[]
+
+function parseDashboardView(raw: string | null | undefined): DashboardView | null {
+  const id = String(raw || '').replace(/^#/, '').trim().toLowerCase()
+  return (DASHBOARD_VIEWS as string[]).includes(id) ? (id as DashboardView) : null
+}
+
+function readInitialDashboardView(): DashboardView {
+  if (typeof window === 'undefined') return 'overview'
+  return (
+    parseDashboardView(window.location.hash) ||
+    parseDashboardView(sessionStorage.getItem('orvexa_dashboard_view')) ||
+    'overview'
+  )
+}
+
 // Curated high-resolution image presets for ethnic & fashion products
 const PRODUCT_PHOTO_PRESETS = [
   {
@@ -147,7 +163,7 @@ const PRODUCT_PHOTO_PRESETS = [
 export default function DashboardApp() {
   const { tenant, loading } = useTenant()
   const [session, setSession] = useState<SellerSession | null>(() => authService.getSellerSession())
-  const [activeView, setActiveView] = useState<DashboardView>('overview')
+  const [activeView, setActiveView] = useState<DashboardView>(() => readInitialDashboardView())
   const [navOpen, setNavOpen] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
@@ -164,6 +180,33 @@ export default function DashboardApp() {
 
   useEffect(() => {
     if (activeView === 'storefront' && !canCustomiseStorefront) setActiveView('overview')
+  }, [activeView, canCustomiseStorefront])
+
+  // Keep the current section across refresh (hash + sessionStorage).
+  useEffect(() => {
+    if (!session) return
+    try {
+      sessionStorage.setItem('orvexa_dashboard_view', activeView)
+    } catch {
+      /* ignore */
+    }
+    const nextHash = activeView === 'overview' ? '' : `#${activeView}`
+    if (window.location.hash !== nextHash) {
+      const url = `${window.location.pathname}${window.location.search}${nextHash}`
+      window.history.replaceState(null, '', url)
+    }
+  }, [activeView, session])
+
+  useEffect(() => {
+    const onHash = () => {
+      const fromHash = parseDashboardView(window.location.hash)
+      if (fromHash && fromHash !== activeView) {
+        if (fromHash === 'storefront' && !canCustomiseStorefront) return
+        setActiveView(fromHash)
+      }
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
   }, [activeView, canCustomiseStorefront])
 
   const showToast = (msg: string) => {
