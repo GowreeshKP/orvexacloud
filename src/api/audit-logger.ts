@@ -322,6 +322,52 @@ export const auditLogger = {
 
   getStoreLogs(tenantSlug: string, options?: Omit<AuditFilterOptions, 'tenantSlug'>): AuditLogEntry[] {
     return this.getLogs({ ...options, tenantSlug }).logs
+  }
+
+  /** Merge local + remote store activity. Remote is best-effort. */
+  async fetchStoreLogs(
+    tenantSlug: string,
+    options?: Omit<AuditFilterOptions, 'tenantSlug'>,
+  ): Promise<AuditLogEntry[]> {
+    const local = this.getStoreLogs(tenantSlug, options)
+    try {
+      const { resolveApiBase } = await import('@/api/base')
+      const { authService } = await import('@/api/auth')
+      const params = new URLSearchParams({ limit: String(options?.limit || 100) })
+      if (options?.category && options.category !== 'all') params.set('category', options.category)
+      if (options?.severity && options.severity !== 'all') params.set('severity', options.severity)
+      if (options?.search) params.set('search', options.search)
+      const res = await authService.storeAuthFetch(
+        `${resolveApiBase()}/stores/${encodeURIComponent(tenantSlug)}/audit-logs?${params}`,
+      )
+      if (!res.ok) return local
+      const remote = await res.json()
+      if (!Array.isArray(remote)) return local
+      const mapped: AuditLogEntry[] = remote.map((row: any) => ({
+        id: String(row.id || ''),
+        timestamp: String(row.timestamp || row.createdAt || new Date().toISOString()),
+        actorId: String(row.actorId || 'system'),
+        actorName: String(row.actorName || 'System'),
+        actorRole: (row.actorRole || 'system') as AuditLogEntry['actorRole'],
+        tenantSlug: String(row.tenantSlug || tenantSlug),
+        tenantName: String(row.tenantName || ''),
+        action: String(row.action || 'ACTIVITY'),
+        category: (row.category || 'settings') as AuditCategory,
+        severity: (row.severity || 'info') as AuditSeverity,
+        details: String(row.details || ''),
+        ipAddress: String(row.ipAddress || ''),
+        userAgent: String(row.userAgent || ''),
+        metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+      }))
+      const byId = new Map<string, AuditLogEntry>()
+      for (const entry of [...mapped, ...local]) {
+        if (!entry.id || byId.has(entry.id)) continue
+        byId.set(entry.id, entry)
+      }
+      return [...byId.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    } catch {
+      return local
+    }
   },
 
   getPlatformLogs(options?: AuditFilterOptions): AuditLogEntry[] {

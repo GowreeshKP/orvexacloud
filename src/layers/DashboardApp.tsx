@@ -2066,10 +2066,13 @@ function InboxManager({ onToast }: { onToast: (msg: string) => void }) {
 
 function OrderManager({ onToast }: { onToast: (msg: string) => void }) {
   const { tenant } = useTenant()
-  const { orders, updateOrderStatus } = useTenantOrders()
+  const { orders, updateOrderStatus, refresh } = useTenantOrders()
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [searchOrder, setSearchOrder] = useState('')
   const [selectedOrder, setSelectedOrder] = useState<TrackedOrder | null>(null)
+  const [shipCourier, setShipCourier] = useState('')
+  const [shipAwb, setShipAwb] = useState('')
+  const [savingShipment, setSavingShipment] = useState(false)
 
   const filteredOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -2086,25 +2089,71 @@ function OrderManager({ onToast }: { onToast: (msg: string) => void }) {
     })
   }, [orders, filterStatus, searchOrder])
 
-  const handleStatusChange = (orderId: string, newStatus: TrackedOrder['status']) => {
-    updateOrderStatus(orderId, newStatus)
-    if (tenant) {
-      auditLogger.log({
-        tenantSlug: tenant.slug,
-        tenantName: tenant.brandName,
-        actorId: 'seller_session',
-        actorName: tenant.ownerName || 'Store Owner',
-        actorRole: 'seller',
-        action: 'ORDER_STATUS_UPDATED',
-        category: 'orders',
-        severity: 'info',
-        details: `Order #${orderId} status updated to "${newStatus}".`,
-        metadata: { orderId, newStatus },
-      })
+  useEffect(() => {
+    if (!selectedOrder) return
+    setShipCourier(selectedOrder.courier || '')
+    setShipAwb(selectedOrder.awb || '')
+  }, [selectedOrder?.id])
+
+  const handleStatusChange = async (orderId: string, newStatus: TrackedOrder['status']) => {
+    try {
+      const updated = await updateOrderStatus(orderId, newStatus)
+      if (tenant) {
+        auditLogger.log({
+          tenantSlug: tenant.slug,
+          tenantName: tenant.brandName,
+          actorId: 'seller_session',
+          actorName: tenant.ownerName || 'Store Owner',
+          actorRole: 'seller',
+          action: 'ORDER_STATUS_UPDATED',
+          category: 'orders',
+          severity: 'info',
+          details: `Order #${orderId} status updated to "${newStatus}".`,
+          metadata: { orderId, newStatus },
+        })
+      }
+      onToast(`Order #${orderId} status updated to "${newStatus}"!`)
+      if (selectedOrder && selectedOrder.id === orderId) {
+        setSelectedOrder((prev) => (prev ? { ...prev, ...(updated || {}), status: newStatus } : null))
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update order status.')
+      refresh()
     }
-    onToast(`Order #${orderId} status updated to "${newStatus}"!`)
-    if (selectedOrder && selectedOrder.id === orderId) {
-      setSelectedOrder((prev: TrackedOrder | null) => (prev ? { ...prev, status: newStatus } : null))
+  }
+
+  const handleSaveShipment = async () => {
+    if (!selectedOrder) return
+    setSavingShipment(true)
+    try {
+      const courier = shipCourier.trim()
+      const awb = shipAwb.trim()
+      const nextStatus =
+        selectedOrder.status === 'Processing' && (courier || awb)
+          ? 'In Transit'
+          : selectedOrder.status
+      const updated = await updateOrderStatus(selectedOrder.id, nextStatus, courier, awb)
+      if (tenant) {
+        auditLogger.log({
+          tenantSlug: tenant.slug,
+          tenantName: tenant.brandName,
+          actorId: 'seller_session',
+          actorName: tenant.ownerName || 'Store Owner',
+          actorRole: 'seller',
+          action: 'ORDER_SHIPMENT_UPDATED',
+          category: 'orders',
+          severity: 'info',
+          details: `Order #${selectedOrder.id} courier/AWB saved (${courier || 'no courier'} / ${awb || 'no AWB'}).`,
+          metadata: { orderId: selectedOrder.id, courier, awb, status: nextStatus },
+        })
+      }
+      setSelectedOrder((prev) => (prev ? { ...prev, ...(updated || {}), courier, awb, status: nextStatus } : null))
+      onToast(`Shipment details saved for #${selectedOrder.id}.`)
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not save shipment details.')
+      refresh()
+    } finally {
+      setSavingShipment(false)
     }
   }
 
@@ -2367,12 +2416,39 @@ function OrderManager({ onToast }: { onToast: (msg: string) => void }) {
               </div>
 
               {/* Courier & Tracking */}
-              <div className="border border-black/10 p-4 rounded-xl space-y-1 text-[11px]">
+              <div className="border border-black/10 p-4 rounded-xl space-y-3 text-[11px]">
                 <p className="font-bold uppercase tracking-wider text-black text-[10px]">Courier & Tracking AWB</p>
-                <p className="text-black/70">Courier: <strong>{selectedOrder.courier || 'Not assigned yet'}</strong></p>
-                <p className="text-black/70 font-mono">AWB Code: <strong>{selectedOrder.awb || 'Pending dispatch'}</strong></p>
+                <label className="block space-y-1">
+                  <span className="text-black/60 font-semibold">Courier</span>
+                  <input
+                    className="input w-full"
+                    value={shipCourier}
+                    onChange={(e) => setShipCourier(e.target.value)}
+                    placeholder="Shiprocket, Blue Dart, Delhivery…"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-black/60 font-semibold">AWB / tracking number</span>
+                  <input
+                    className="input w-full font-mono"
+                    value={shipAwb}
+                    onChange={(e) => setShipAwb(e.target.value)}
+                    placeholder="Enter AWB for customer tracking"
+                  />
+                </label>
                 <p className="text-black/70">ETA: <strong>{selectedOrder.estimatedDelivery || '—'}</strong></p>
                 <p className="text-black/70">Payment: <strong>{selectedOrder.paymentMethod}</strong></p>
+                <p className="text-black/50">
+                  Shoppers track with order ID + phone on the storefront. Saving an AWB while status is Processing moves the order to In Transit.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingShipment}
+                  onClick={() => void handleSaveShipment()}
+                >
+                  {savingShipment ? 'Saving…' : 'Save shipment details'}
+                </button>
               </div>
             </div>
 

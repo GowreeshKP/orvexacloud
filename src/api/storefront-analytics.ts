@@ -85,10 +85,9 @@ export async function submitStorefrontOrder(
 }
 
 export async function fetchStoreAnalytics(slug: string, days = 7) {
-  const token = await authService.getStoreAccessToken()
-  const res = await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/analytics?days=${days}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
+  const res = await authService.storeAuthFetch(
+    `${API_BASE}/stores/${encodeURIComponent(slug)}/analytics?days=${days}`,
+  )
   if (!res.ok) return null
   return res.json() as Promise<{
     days: number

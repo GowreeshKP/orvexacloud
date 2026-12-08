@@ -50,9 +50,10 @@ export default function StoreAuditLogs({ tenant, onToast }: StoreAuditLogsProps)
 
   const reloadLogs = () => {
     setIsRefreshing(true)
-    const result = auditLogger.getStoreLogs(tenant.slug)
-    setLogs(result)
-    setTimeout(() => setIsRefreshing(false), 300)
+    void auditLogger
+      .fetchStoreLogs(tenant.slug)
+      .then((result) => setLogs(result))
+      .finally(() => setIsRefreshing(false))
   }
 
   useEffect(() => {

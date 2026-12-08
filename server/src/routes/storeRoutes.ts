@@ -5,6 +5,7 @@ import { requireSeller, requireStaff, requireTenantAccess } from '../middleware/
 import { closeTenantConnection, getTenantConnection, connectMasterDatabase } from '../config/db.js'
 import { getTenantModel } from '../models/master/Tenant.js'
 import { getRefreshTokenModel } from '../models/master/RefreshToken.js'
+import { getAuditLogModel } from '../models/master/AuditLog.js'
 import type { IOrderItem } from '../models/tenant/Order.js'
 import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, normalizePlanId, planAllowsStorefrontStudio } from '../config/plans.js'
 import {
@@ -1364,6 +1365,34 @@ router.get('/messages', ...staffOfTenant, async (req: Request, res: Response) =>
     })))
   } catch (err) {
     sendError(res, err, 'Failed to load messages', 'list messages')
+  }
+})
+
+/** Seller-scoped activity feed from the platform audit collection. */
+router.get('/audit-logs', ...staffOfTenant, async (req: Request, res: Response) => {
+  try {
+    const { limit: pageSize, page, skip } = pagination(req.query, 50, 100)
+    const category = queryString(req.query.category)
+    const severity = queryString(req.query.severity)
+    const search = queryString(req.query.search)?.trim().slice(0, 100)
+    const masterDb = await connectMasterDatabase()
+    const AuditLog = getAuditLogModel(masterDb)
+    const query: Record<string, unknown> = { tenantSlug: req.tenant!.slug.toLowerCase() }
+    if (category && category !== 'all') query.category = category
+    if (severity && severity !== 'all') query.severity = severity
+    if (search) {
+      const rx = { $regex: escapeRegex(search), $options: 'i' }
+      query.$or = [{ action: rx }, { details: rx }, { actorName: rx }]
+    }
+    const [logs, total] = await Promise.all([
+      AuditLog.find(query).sort({ timestamp: -1, createdAt: -1 }).skip(skip).limit(pageSize).lean(),
+      AuditLog.countDocuments(query),
+    ])
+    res.setHeader('X-Total-Count', String(total))
+    res.setHeader('X-Page', String(page))
+    res.json(logs)
+  } catch (err) {
+    sendError(res, err, 'Failed to load store activity', 'store audit logs')
   }
 })
 

@@ -12,6 +12,7 @@ import type { TenantConfig, TenantApplication, PlatformStats, DashboardStats, Th
 import { normalizePlanId } from '@/data/plans'
 import { normalizeTrackedOrder } from '@/lib/orders'
 import { resolveApiBase } from '@/api/base'
+import { fetchStoreAnalytics } from '@/api/storefront-analytics'
 
 // =================================================================
 // STOREFRONT HOOKS (scoped to current tenant)
@@ -55,7 +56,12 @@ export function useTenantReviews(): { reviews: Review[]; addReview: (r: Review) 
 export function useTenantOrders(): {
   orders: TrackedOrder[]
   placeOrder: (o: TrackedOrder) => void
-  updateOrderStatus: (orderId: string, status: TrackedOrder['status'], courier?: string, awb?: string) => void
+  updateOrderStatus: (
+    orderId: string,
+    status: TrackedOrder['status'],
+    courier?: string,
+    awb?: string,
+  ) => Promise<TrackedOrder | null>
   refresh: () => void
 } {
   const { tenant } = useTenant()
@@ -78,16 +84,15 @@ export function useTenantOrders(): {
         )
         const data = res.ok ? await res.json() : null
         if (Array.isArray(data)) {
-          setOrders(data.map(normalizeTrackedOrder).filter(Boolean) as TrackedOrder[])
-        } else {
-          setOrders(
-            [...mockStore.getOrders(tenant.id)].map(normalizeTrackedOrder).filter(Boolean) as TrackedOrder[],
-          )
+          const live = data.map(normalizeTrackedOrder).filter(Boolean) as TrackedOrder[]
+          mockStore.setOrders(tenant.id, live)
+          setOrders(live)
+          return
         }
+        // Authenticated store: keep an empty list on API failure — never show demo orders.
+        if (res.status === 401 || res.status === 403) setOrders([])
       } catch {
-        setOrders(
-          [...mockStore.getOrders(tenant.id)].map(normalizeTrackedOrder).filter(Boolean) as TrackedOrder[],
-        )
+        // Keep previous orders on transient network errors.
       }
     })()
   }, [tenant])
@@ -111,20 +116,43 @@ export function useTenantOrders(): {
     }
   }, [tenant, refresh])
 
-  const updateOrderStatus = useCallback((orderId: string, status: TrackedOrder['status'], courier?: string, awb?: string) => {
-    if (!tenant) return
-    mockStore.updateOrderStatus(tenant.id, orderId, status, courier, awb)
-    void authService
-      .storeAuthFetch(
-        `${resolveApiBase()}/stores/${encodeURIComponent(tenant.slug)}/orders/${encodeURIComponent(orderId)}/status`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status, courier, awb }),
-        },
-      )
-      .catch(() => undefined)
-    refresh()
+  const updateOrderStatus = useCallback(async (
+    orderId: string,
+    status: TrackedOrder['status'],
+    courier?: string,
+    awb?: string,
+  ): Promise<TrackedOrder | null> => {
+    if (!tenant) return null
+    const payload: Record<string, string> = { status }
+    if (courier !== undefined) payload.courier = courier
+    if (awb !== undefined) payload.awb = awb
+
+    const res = await authService.storeAuthFetch(
+      `${resolveApiBase()}/stores/${encodeURIComponent(tenant.slug)}/orders/${encodeURIComponent(orderId)}/status`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    )
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `Could not update order (${res.status}).`)
+    }
+    const normalized = normalizeTrackedOrder(data) || null
+    if (normalized) {
+      mockStore.updateOrderStatus(tenant.id, orderId, status, courier, awb)
+      setOrders((prev) => {
+        const idx = prev.findIndex((o) => o.id === orderId)
+        if (idx < 0) return [normalized, ...prev]
+        const next = [...prev]
+        next[idx] = { ...prev[idx], ...normalized }
+        return next
+      })
+    } else {
+      refresh()
+    }
+    return normalized
   }, [tenant, refresh])
 
   return { orders, placeOrder, updateOrderStatus, refresh }
@@ -140,10 +168,90 @@ export function useDashboardStats(): { stats: DashboardStats | null; loading: bo
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    if (tenant) {
-      setStats(mockStore.getDashboardStats(tenant.id))
+    if (!tenant) {
+      setStats(null)
+      setLoading(false)
+      return
     }
-    setLoading(false)
+    let cancelled = false
+    setLoading(true)
+    void (async () => {
+      const fallback = mockStore.getDashboardStats(tenant.id)
+      try {
+        const token = await authService.getStoreAccessToken()
+        if (!token) {
+          if (!cancelled) {
+            setStats(fallback)
+            setLoading(false)
+          }
+          return
+        }
+        const [ordersRes, analytics] = await Promise.all([
+          authService.storeAuthFetch(
+            `${resolveApiBase()}/stores/${encodeURIComponent(tenant.slug)}/orders?limit=200`,
+          ),
+          fetchStoreAnalytics(tenant.slug, 30).catch(() => null),
+        ])
+        const rawOrders = ordersRes.ok ? await ordersRes.json() : null
+        const orders = Array.isArray(rawOrders)
+          ? (rawOrders.map(normalizeTrackedOrder).filter(Boolean) as TrackedOrder[])
+          : []
+
+        const revenue = orders.reduce((sum, o) => sum + (Number(o.total) || 0), 0)
+        const customers = new Set(
+          orders
+            .map((o) => (o.customerEmail || o.shippingAddress?.phone || o.shippingAddress?.name || '').toLowerCase())
+            .filter(Boolean),
+        )
+        const byDayMap = new Map<string, { date: string; amount: number; orders: number }>()
+        for (let i = 29; i >= 0; i--) {
+          const date = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10)
+          byDayMap.set(date, { date, amount: 0, orders: 0 })
+        }
+        for (const o of orders) {
+          const date = String(o.date || '').slice(0, 10)
+          if (!byDayMap.has(date)) byDayMap.set(date, { date, amount: 0, orders: 0 })
+          const bucket = byDayMap.get(date)!
+          bucket.amount += Number(o.total) || 0
+          bucket.orders += 1
+        }
+        const productMap = new Map<string, { name: string; revenue: number; orders: number }>()
+        for (const o of orders) {
+          for (const item of o.items || []) {
+            const name = item.name || 'Product'
+            const row = productMap.get(name) || { name, revenue: 0, orders: 0 }
+            row.revenue += (Number(item.price) || 0) * (Number(item.quantity) || 0)
+            row.orders += 1
+            productMap.set(name, row)
+          }
+        }
+        const live: DashboardStats = {
+          revenue: analytics?.revenue ?? revenue,
+          revenueChange: fallback.revenueChange,
+          orderCount: analytics?.orders ?? orders.length,
+          orderCountChange: fallback.orderCountChange,
+          averageOrderValue: orders.length ? Math.round(revenue / orders.length) : 0,
+          customerCount: customers.size || fallback.customerCount,
+          topProducts: [...productMap.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 5),
+          recentOrders: orders.slice(0, 8).map((o) => ({
+            id: o.id,
+            customer: o.shippingAddress?.name || 'Customer',
+            total: Number(o.total) || 0,
+            status: o.status,
+            date: o.date,
+          })),
+          revenueByDay: [...byDayMap.values()],
+        }
+        if (!cancelled) setStats(live)
+      } catch {
+        if (!cancelled) setStats(fallback)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
   }, [tenant])
 
   return { stats, loading }

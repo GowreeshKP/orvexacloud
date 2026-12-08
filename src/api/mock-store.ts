@@ -523,6 +523,12 @@ class MockPlatformStore {
     return this.getDB(tenantId).orders
   }
 
+  /** Replace local order cache for a tenant (live API is source of truth). */
+  setOrders(tenantId: string, orders: TrackedOrder[]): void {
+    this.getDB(tenantId).orders = Array.isArray(orders) ? [...orders] : []
+    this.persist()
+  }
+
   placeOrder(tenantId: string, order: TrackedOrder, customerEmail?: string): void {
     const db = this.getDB(tenantId)
     db.orders.unshift(order)
