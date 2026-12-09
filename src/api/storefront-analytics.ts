@@ -105,13 +105,9 @@ export async function fetchStoreAnalytics(slug: string, days = 7) {
 }
 
 export async function saveCustomDomain(slug: string, customDomain: string) {
-  const token = await authService.getStoreAccessToken()
-  const res = await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/domain`, {
+  const res = await authService.storeAuthFetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/domain`, {
     method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ customDomain }),
   })
   const data = await res.json().catch(() => ({}))
@@ -121,9 +117,8 @@ export async function saveCustomDomain(slug: string, customDomain: string) {
 
 export async function fetchDomainConfig(slug: string) {
   const token = await authService.getStoreAccessToken()
-  const res = await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/domain`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
+  if (!token) return null
+  const res = await authService.storeAuthFetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/domain`)
   if (!res.ok) return null
   return res.json() as Promise<{
     portalUrl: string

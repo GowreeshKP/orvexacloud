@@ -63,10 +63,12 @@ export const storeInbox = {
   },
 
   async fetchMessages(slug: string, tenantId: string): Promise<StoreMessage[]> {
+    const token = await authService.getStoreAccessToken()
+    if (!token) return storeInbox.getMessages(tenantId)
     try {
-      const res = await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/messages?limit=200`, {
-        headers: await staffHeaders(),
-      })
+      const res = await authService.storeAuthFetch(
+        `${API_BASE}/stores/${encodeURIComponent(slug)}/messages?limit=200`,
+      )
       if (!res.ok) throw new Error('load failed')
       const rows = (await res.json()) as StoreMessage[]
       const all = readLocal<StoreMessage>(MESSAGES_KEY)
@@ -117,11 +119,14 @@ export const storeInbox = {
   async setReadRemote(slug: string, tenantId: string, id: string, isRead: boolean) {
     storeInbox.setRead(tenantId, id, isRead)
     try {
-      await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: await staffHeaders(),
-        body: JSON.stringify({ read: isRead }),
-      })
+      await authService.storeAuthFetch(
+        `${API_BASE}/stores/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ read: isRead }),
+        },
+      )
     } catch {
       // Keep local optimistic update
     }
@@ -136,10 +141,10 @@ export const storeInbox = {
   async deleteMessageRemote(slug: string, tenantId: string, id: string) {
     storeInbox.deleteMessage(tenantId, id)
     try {
-      await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-        headers: await staffHeaders(),
-      })
+      await authService.storeAuthFetch(
+        `${API_BASE}/stores/${encodeURIComponent(slug)}/messages/${encodeURIComponent(id)}`,
+        { method: 'DELETE' },
+      )
     } catch {
       // Keep local delete
     }
@@ -150,10 +155,12 @@ export const storeInbox = {
   },
 
   async fetchSubscribers(slug: string, tenantId: string): Promise<NewsletterSubscriber[]> {
+    const token = await authService.getStoreAccessToken()
+    if (!token) return storeInbox.getSubscribers(tenantId)
     try {
-      const res = await fetch(`${API_BASE}/stores/${encodeURIComponent(slug)}/newsletter`, {
-        headers: await staffHeaders(),
-      })
+      const res = await authService.storeAuthFetch(
+        `${API_BASE}/stores/${encodeURIComponent(slug)}/newsletter`,
+      )
       if (!res.ok) throw new Error('load failed')
       const rows = (await res.json()) as NewsletterSubscriber[]
       const all = readLocal<NewsletterSubscriber>(SUBSCRIBERS_KEY)
