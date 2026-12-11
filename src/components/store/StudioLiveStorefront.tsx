@@ -25,6 +25,27 @@ function parsePage(pathname: string, slug: string): { page: PageId; productHandl
   return { page: 'home', basePath }
 }
 
+function readStoreCache(slug: string): { theme: Theme; products: any[] } | null {
+  try {
+    const raw = sessionStorage.getItem(`orvexa_sf_cache_${slug}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { theme?: Theme; products?: any[]; ts?: number }
+    if (!parsed?.theme || !Array.isArray(parsed.products)) return null
+    if (Date.now() - (parsed.ts || 0) > 5 * 60_000) return null
+    return { theme: parsed.theme, products: parsed.products }
+  } catch {
+    return null
+  }
+}
+
+function writeStoreCache(slug: string, theme: Theme, products: any[]) {
+  try {
+    sessionStorage.setItem(`orvexa_sf_cache_${slug}`, JSON.stringify({ theme, products, ts: Date.now() }))
+  } catch {
+    // storage quota / disabled
+  }
+}
+
 /**
  * Renders a published Storefront Studio theme from the tenant theme document
  * (embedded editor publish) — no external STUDIO_URL required.
@@ -36,13 +57,59 @@ export default function StudioLiveStorefront({
   tenant: TenantConfig
   onUnavailable?: () => void
 }) {
-  const [theme, setTheme] = useState<Theme | null>(null)
-  const [products, setProducts] = useState<any[]>([])
-  const [loading, setLoading] = useState(true)
-  const route = useMemo(
-    () => parsePage(typeof window !== 'undefined' ? window.location.pathname : '/', tenant.slug),
-    [tenant.slug],
+  const cached = useMemo(() => readStoreCache(tenant.slug), [tenant.slug])
+  const [theme, setTheme] = useState<Theme | null>(() => cached?.theme || null)
+  const [products, setProducts] = useState<any[]>(() => cached?.products || [])
+  const [loading, setLoading] = useState(() => !cached)
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/',
   )
+  const route = useMemo(() => parsePage(pathname, tenant.slug), [pathname, tenant.slug])
+
+  // Instant SPA navigation for internal storefront links (avoids full page reload & API refetch).
+  useEffect(() => {
+    const onPopState = () => setPathname(window.location.pathname)
+    const onLinkClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0) return
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+      const anchor = (event.target as HTMLElement | null)?.closest?.<HTMLAnchorElement>('a[href]')
+      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return
+      const href = anchor.getAttribute('href') || ''
+      if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:')) return
+      // Let StudioLiveCommerce handle bag / wishlist / account drawers directly.
+      if (
+        anchor.getAttribute('aria-label') === 'Bag' ||
+        anchor.getAttribute('aria-label') === 'Wishlist' ||
+        anchor.getAttribute('aria-label') === 'Account' ||
+        href.includes('/wishlist') ||
+        href.includes('/account')
+      ) {
+        return
+      }
+      let url: URL
+      try {
+        url = new URL(anchor.href, window.location.origin)
+      } catch {
+        return
+      }
+      if (url.origin !== window.location.origin) return
+      const nextPath = url.pathname
+      // Only intercept routes inside this tenant storefront.
+      if (route.basePath && !nextPath.startsWith(route.basePath)) return
+      event.preventDefault()
+      if (nextPath !== window.location.pathname) {
+        window.history.pushState({}, '', nextPath + url.search + url.hash)
+        setPathname(nextPath)
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+      }
+    }
+    window.addEventListener('popstate', onPopState)
+    document.addEventListener('click', onLinkClick)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      document.removeEventListener('click', onLinkClick)
+    }
+  }, [route.basePath])
 
   useEffect(() => {
     let cancelled = false
@@ -59,19 +126,16 @@ export default function StudioLiveStorefront({
         const fromDoc = (themeDoc as { studioPublished?: Theme } | null)?.studioPublished || null
         const published = fromDoc || fromTenant
         if (!published) {
-          if (tenant.storefrontStudioEnabled || tenant.storefrontThemeVersion) {
-            // Flag flipped but document missing — fall back to legacy storefront.
-            onUnavailable?.()
-          } else {
-            onUnavailable?.()
-          }
+          onUnavailable?.()
           setLoading(false)
           return
         }
+        const list = Array.isArray(catalog) ? catalog : []
         setTheme(published)
-        setProducts(Array.isArray(catalog) ? catalog : [])
+        setProducts(list)
+        writeStoreCache(tenant.slug, published, list)
       } catch {
-        if (!cancelled) onUnavailable?.()
+        if (!cancelled && !cached) onUnavailable?.()
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -89,7 +153,7 @@ export default function StudioLiveStorefront({
       cancelled = true
       window.removeEventListener('focus', onFocus)
     }
-  }, [tenant.slug, tenant.storefrontStudioEnabled, tenant.storefrontThemeVersion, tenant.theme, onUnavailable])
+  }, [tenant.slug, tenant.storefrontStudioEnabled, tenant.storefrontThemeVersion, tenant.theme, onUnavailable, cached])
 
   useEffect(() => {
     if (!theme) return
@@ -121,7 +185,7 @@ export default function StudioLiveStorefront({
   const catalog = fromOrvexaProducts(tenant.slug, products, { zeroStockMeans: 'sold-out' })
 
   return (
-    <StudioLiveCommerce slug={tenant.slug} tenantId={tenant.id} products={catalog.products}>
+    <StudioLiveCommerce slug={tenant.slug} tenantId={tenant.id} products={catalog.products} pathname={pathname}>
       <Storefront
         theme={theme}
         catalog={catalog}

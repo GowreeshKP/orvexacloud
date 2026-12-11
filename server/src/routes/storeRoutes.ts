@@ -113,6 +113,7 @@ router.get('/products', async (req: Request, res: Response) => {
       req.tenantDb!.Product.countDocuments(filter),
     ])
     res.setHeader('X-Total-Count', String(total))
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
     res.json(products)
   } catch (err) {
     sendError(res, err, 'Failed to fetch products', 'list products')
@@ -252,7 +253,8 @@ router.delete('/products/:id', ...ownerOfTenant, async (req: Request, res: Respo
 
 router.get('/theme', async (req: Request, res: Response) => {
   try {
-    const themeDoc = await req.tenantDb!.ThemeConfig.findOne()
+    const themeDoc = await req.tenantDb!.ThemeConfig.findOne().lean()
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
     res.json(themeDoc || req.tenant!.theme)
   } catch (err) {
     sendError(res, err, 'Failed to fetch theme', 'get theme')

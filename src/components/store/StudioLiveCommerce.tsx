@@ -19,7 +19,18 @@ type Props = {
   slug: string
   tenantId: string
   products: CatalogProduct[]
+  pathname?: string
   children: ReactNode
+}
+
+function readWishlist(tenantId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`orvexa_wishlist_${tenantId}`)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
 }
 
 function formatInr(minor: number) {
@@ -27,10 +38,10 @@ function formatInr(minor: number) {
 }
 
 /**
- * Wires published Studio storefront HTML forms (buy / newsletter / contact / cart)
+ * Wires published Studio storefront HTML forms (buy / newsletter / contact / cart / wishlist / account)
  * into Orvexa Cloud APIs so Orders, Customers and Messages update in the seller portal.
  */
-export default function StudioLiveCommerce({ slug, tenantId, products, children }: Props) {
+export default function StudioLiveCommerce({ slug, tenantId, products, pathname, children }: Props) {
   const [cart, setCart] = useState<CartLine[]>([])
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState<'cart' | 'checkout' | 'done'>('cart')
@@ -41,10 +52,43 @@ export default function StudioLiveCommerce({ slug, tenantId, products, children 
   const [contactOpen, setContactOpen] = useState(false)
   const [user, setUser] = useState<UserAccount | null>(() => shopperAccounts.getSession(tenantId))
   const [accountOpen, setAccountOpen] = useState(false)
+  const [wishlist, setWishlist] = useState<string[]>(() => readWishlist(tenantId))
+  const [wishlistOpen, setWishlistOpen] = useState(false)
   const [myOrders, setMyOrders] = useState<TrackedOrder[]>(() =>
     user ? shopperOrders.list(tenantId, user.email) : [],
   )
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+
+  useEffect(() => {
+    setWishlist(readWishlist(tenantId))
+  }, [tenantId])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(`orvexa_wishlist_${tenantId}`, JSON.stringify(wishlist))
+    } catch {
+      // storage disabled
+    }
+    const liked = new Set(wishlist)
+    document.querySelectorAll<HTMLButtonElement>('[data-oxs-like]').forEach((btn) => {
+      const id = btn.getAttribute('data-oxs-like') || ''
+      const isLiked = liked.has(id)
+      btn.setAttribute('aria-pressed', isLiked ? 'true' : 'false')
+      const span = btn.querySelector('span')
+      if (span) span.textContent = isLiked ? 'Saved in wishlist' : 'Save to wishlist'
+    })
+  }, [wishlist, tenantId, pathname, products])
+
+  const toggleWishlist = useCallback((productId: string) => {
+    if (!productId) return
+    const product = productById.get(productId)
+    setWishlist((prev) => {
+      const exists = prev.includes(productId)
+      const next = exists ? prev.filter((id) => id !== productId) : [productId, ...prev]
+      flash(exists ? `Removed ${product?.title || 'item'} from wishlist.` : `Saved ${product?.title || 'item'} to wishlist.`)
+      return next
+    })
+  }, [flash, productById])
 
   useEffect(() => {
     const session = shopperAccounts.getSession(tenantId)
@@ -112,20 +156,32 @@ export default function StudioLiveCommerce({ slug, tenantId, products, children 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null
+      const likeBtn = target?.closest?.<HTMLButtonElement>('[data-oxs-like]')
+      if (likeBtn) {
+        event.preventDefault()
+        event.stopPropagation()
+        const pid = likeBtn.getAttribute('data-oxs-like') || ''
+        toggleWishlist(pid)
+        return
+      }
       const bag = target?.closest?.('a[aria-label="Bag"]')
       if (bag) {
         event.preventDefault()
         setStep('cart')
         setOpen(true)
+        return
+      }
+      const wishlistLink = target?.closest?.('a[aria-label="Wishlist"], a[href*="/wishlist"]')
+      if (wishlistLink) {
+        event.preventDefault()
+        setWishlistOpen(true)
+        return
       }
       const account = target?.closest?.('a[aria-label="Account"], a[aria-label="Account sign-in"], a[href*="/account"]')
       if (account) {
         event.preventDefault()
         setAccountOpen(true)
-      }
-      const contactLink = target?.closest?.('a[href$="/pages/contact"], a[href$="/contact"]')
-      if (contactLink && (contactLink as HTMLAnchorElement).pathname.includes('contact')) {
-        // Allow navigation; contact form is injected on the contact page via children wrapper.
+        return
       }
     }
 
@@ -180,13 +236,15 @@ export default function StudioLiveCommerce({ slug, tenantId, products, children 
       document.removeEventListener('click', onClick, true)
       document.removeEventListener('submit', onSubmit, true)
     }
-  }, [addToCart, flash, slug, tenantId])
+  }, [addToCart, flash, slug, tenantId, toggleWishlist])
 
-  // On contact page, inject a working form under the studio contact card.
+  // Sync contact / account / wishlist overlays with SPA route changes.
   useEffect(() => {
-    const path = window.location.pathname.toLowerCase()
+    const path = (pathname || window.location.pathname).toLowerCase()
     setContactOpen(path.includes('/contact') || path.endsWith('/pages/contact'))
-  }, [])
+    if (path.endsWith('/account') || path.includes('/account/')) setAccountOpen(true)
+    if (path.endsWith('/wishlist') || path.includes('/wishlist/')) setWishlistOpen(true)
+  }, [pathname])
 
   async function placeOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -392,6 +450,58 @@ export default function StudioLiveCommerce({ slug, tenantId, products, children 
                     flash(`Welcome, ${next.name}`)
                   }}
                 />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {wishlistOpen && (
+        <div style={sheet.scrim} role="dialog" aria-modal="true" aria-label="Wishlist" onClick={() => setWishlistOpen(false)}>
+          <div style={sheet.panel} onClick={(e) => e.stopPropagation()}>
+            <header style={sheet.panelHead}>
+              <strong>Saved wishlist ({wishlist.length})</strong>
+              <button type="button" style={sheet.ghostBtn} onClick={() => setWishlistOpen(false)}>Close</button>
+            </header>
+            <div style={sheet.body}>
+              {wishlist.length === 0 ? (
+                <p style={sheet.muted}>No saved products yet. Tap the heart on any product to save it here.</p>
+              ) : (
+                <ul style={sheet.list}>
+                  {wishlist.map((pid) => {
+                    const p = productById.get(pid)
+                    if (!p) return null
+                    return (
+                      <li key={pid} style={sheet.line}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                          <div>
+                            <strong>{p.title}</strong>
+                            <div style={sheet.muted}>{formatInr(p.priceMinor)}</div>
+                          </div>
+                          <div style={sheet.qty}>
+                            <button
+                              type="button"
+                              style={sheet.primaryBtn}
+                              onClick={() => {
+                                addToCart(p.id)
+                                setWishlistOpen(false)
+                              }}
+                            >
+                              Add to bag
+                            </button>
+                            <button
+                              type="button"
+                              style={sheet.ghostBtn}
+                              onClick={() => toggleWishlist(pid)}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
               )}
             </div>
           </div>

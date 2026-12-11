@@ -157,6 +157,11 @@
 .oxs-card__media .oxs-photo { position: absolute; inset: 0; min-height: 0; transition: transform 0.4s ease; }
 .oxs-card:hover .oxs-card__media .oxs-photo { transform: scale(1.03); }
 .oxs-card__badge { position: absolute; left: 0.6rem; top: 0.6rem; background: var(--oxs-bg); color: var(--oxs-text); font-size: 0.78rem; font-weight: 600; padding: 0.2rem 0.55rem; border-radius: var(--oxs-radius); }
+.oxs-card__media .oxs-like-btn { position: absolute; right: 0.6rem; top: 0.6rem; z-index: 2; width: 38px; height: 38px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--oxs-text) 14%, transparent); background: color-mix(in srgb, var(--oxs-bg) 90%, transparent); color: var(--oxs-text); display: inline-grid; place-items: center; cursor: pointer; transition: transform 0.15s, background-color 0.15s, color 0.15s; }
+.oxs-card__media .oxs-like-btn:hover { transform: scale(1.06); background: var(--oxs-bg); }
+.oxs-like-btn[aria-pressed="true"] { color: #dc2626; }
+.oxs-like-btn[aria-pressed="true"] svg { fill: currentColor; }
+.oxs-like-btn--pdp { margin-top: 0.6rem; }
 .oxs-card__body { display: grid; gap: 0.2rem; }
 .oxs-card__title { font-weight: 500; line-height: 1.35; }
 .oxs-price { display: inline-flex; gap: 0.55rem; align-items: baseline; font-weight: 600; }

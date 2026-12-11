@@ -3,7 +3,6 @@
 // authentication events, database isolation changes, and store owner security operations.
 
 import { useState, useEffect, useMemo } from 'react'
-import { Shield, Download, RefreshCw, CheckCircle } from 'lucide-react'
 import { auditLogger, type AuditLogEntry, type AuditSeverity } from '@/api/audit-logger'
 import { useAdminTenants } from '@/api/hooks'
 import { storeAddress } from '@/data/plans'
@@ -114,7 +113,6 @@ export default function PlatformAuditLogs() {
       {toastMessage && (
         <div className="toasts">
           <div className="toast">
-            <CheckCircle size={18} strokeWidth={2.1} />
             <span>{toastMessage}</span>
           </div>
         </div>
@@ -124,8 +122,7 @@ export default function PlatformAuditLogs() {
       <div className="page-head">
         <div>
           <div className="row" style={{ gap: 10, marginBottom: 6 }}>
-            <Shield size={22} strokeWidth={2.1} style={{ color: 'var(--indigo)' }} />
-            <span className="pill leaf mono"><span className="dot" /> Immutable audit trail</span>
+            <span className="pill leaf mono">Immutable audit trail</span>
           </div>
           <h1>Platform security &amp; audit logs</h1>
           <p className="sub">
@@ -135,13 +132,13 @@ export default function PlatformAuditLogs() {
         </div>
         <div className="row wrap" style={{ gap: 8 }}>
           <button type="button" onClick={handleExportCsv} className="btn btn-outline btn-sm">
-            <Download size={15} strokeWidth={2.1} /> Export CSV
+            Export CSV
           </button>
           <button type="button" onClick={handleExportJson} className="btn btn-outline btn-sm">
-            <Download size={15} strokeWidth={2.1} /> Export JSON
+            Export JSON
           </button>
           <button type="button" onClick={refreshLogs} className="btn btn-primary btn-sm">
-            <RefreshCw size={15} strokeWidth={2.1} /> Refresh
+            Refresh
           </button>
         </div>
       </div>
@@ -174,16 +171,13 @@ export default function PlatformAuditLogs() {
       <div className="card">
         <div className="toolbar">
           <div className="search" style={{ flex: 1, maxWidth: 360 }}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)', pointerEvents: 'none' }}>
-              <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-            </svg>
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by action, actor, or tenant…"
               className="input"
-              style={{ height: 38, paddingLeft: 40 }}
+              style={{ height: 38 }}
             />
           </div>
 
@@ -348,7 +342,7 @@ export default function PlatformAuditLogs() {
                           onClick={() => setExpandedLogId(isExpanded ? null : log.id)}
                           className="btn btn-outline btn-sm"
                         >
-                          {isExpanded ? 'Hide ▲' : 'Inspect ▼'}
+                          {isExpanded ? 'Hide' : 'Inspect'}
                         </button>
                       </td>
                     </tr>

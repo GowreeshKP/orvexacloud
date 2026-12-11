@@ -135,6 +135,17 @@ function ProductCard({ ctx, product }: { ctx: Ctx; product: CatalogProduct }) {
       <span className="oxs-card__media">
         <Photo url={product.images[0]?.url} alt={product.images[0]?.alt || product.title} />
         {label && <span className="oxs-card__badge">{label}</span>}
+        {ctx.mode === 'live' && (
+          <button
+            type="button"
+            className="oxs-like-btn"
+            data-oxs-like={product.id}
+            aria-label={`Save ${product.title} to wishlist`}
+            aria-pressed="false"
+          >
+            <Icon name="wishlist" />
+          </button>
+        )}
       </span>
       <span className="oxs-card__body">
         <span className="oxs-card__title">{product.title}</span>
@@ -329,6 +340,17 @@ function ProductMain({ ctx, section }: { ctx: Ctx; section: SectionOf<'product-m
             </fieldset>
           )}
           <button type="submit" className="oxs-button oxs-button--primary oxs-button--wide" disabled={disabled}>{soldOut ? 'Sold out' : p.buttonLabel}</button>
+          {ctx.mode === 'live' && (
+            <button
+              type="button"
+              className="oxs-button oxs-button--secondary oxs-button--wide oxs-like-btn oxs-like-btn--pdp"
+              data-oxs-like={product.id}
+              aria-label={`Save ${product.title} to wishlist`}
+              aria-pressed="false"
+            >
+              <Icon name="wishlist" /> <span>Save to wishlist</span>
+            </button>
+          )}
         </form>
         {p.deliveryNote && <p className="oxs-muted">{p.deliveryNote}</p>}
       </div>
