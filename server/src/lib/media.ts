@@ -37,6 +37,10 @@ function rewriteNode(value: unknown, req: Request, slug: string): unknown {
   if (isDataImage(value)) return mediaUrl(req, slug, mediaHash(value))
   if (Array.isArray(value)) return value.map((item) => rewriteNode(item, req, slug))
   if (value && typeof value === 'object') {
+    const maybeJson = value as { toJSON?: () => unknown }
+    if (typeof maybeJson.toJSON === 'function') return maybeJson.toJSON()
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const out: Record<string, unknown> = {}
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
       out[key] = rewriteNode(nested, req, slug)
