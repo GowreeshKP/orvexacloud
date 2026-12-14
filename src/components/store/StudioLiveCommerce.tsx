@@ -79,6 +79,11 @@ export default function StudioLiveCommerce({ slug, tenantId, products, pathname,
     })
   }, [wishlist, tenantId, pathname, products])
 
+  const flash = useCallback((message: string) => {
+    setToast(message)
+    window.setTimeout(() => setToast((current) => (current === message ? '' : current)), 3500)
+  }, [])
+
   const toggleWishlist = useCallback((productId: string) => {
     if (!productId) return
     const product = productById.get(productId)
@@ -111,11 +116,6 @@ export default function StudioLiveCommerce({ slug, tenantId, products, pathname,
 
   const totalMinor = cart.reduce((sum, line) => sum + line.priceMinor * line.quantity, 0)
   const count = cart.reduce((sum, line) => sum + line.quantity, 0)
-
-  const flash = useCallback((message: string) => {
-    setToast(message)
-    window.setTimeout(() => setToast((current) => (current === message ? '' : current)), 3500)
-  }, [])
 
   const addToCart = useCallback((productId: string, variantId?: string) => {
     const product = productById.get(productId)
