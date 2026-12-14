@@ -322,7 +322,7 @@ export const auditLogger = {
 
   getStoreLogs(tenantSlug: string, options?: Omit<AuditFilterOptions, 'tenantSlug'>): AuditLogEntry[] {
     return this.getLogs({ ...options, tenantSlug }).logs
-  }
+  },
 
   /** Merge local + remote store activity. Remote is best-effort. */
   async fetchStoreLogs(

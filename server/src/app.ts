@@ -14,12 +14,14 @@ import studioWebhook from './routes/studioWebhook.js'
 import { emailConfigured } from './services/mailer.js'
 import { PLATFORM_ROOT_DOMAIN } from './config/plans.js'
 import { hostLookupKeys } from './lib/hosts.js'
+import { compression } from './middleware/compression.js'
 
 class CorsRejected extends Error {}
 
 export function createApp() {
   const app = express()
   app.disable('x-powered-by')
+  app.use(compression())
 
   // Cloudflare Pages/Worker → Render is two hops. Default 2 on Render so req.ip is the browser,
   // not the shared Worker egress (that single bucket caused recurring login 429s for everyone).

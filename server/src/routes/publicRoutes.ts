@@ -20,6 +20,7 @@ import { getTenantModel, tenantAllowsSignIn, type ITenant } from '../models/mast
 import { getAuditLogModel } from '../models/master/AuditLog.js'
 import { sendEmail } from '../services/mailer.js'
 import { hostLookupKeys, isPlatformHost, normalizeHostname } from '../lib/hosts.js'
+import { CACHE_TTL_MS, cacheGet, cacheSet } from '../lib/ttlCache.js'
 
 const router = Router()
 
@@ -172,10 +173,19 @@ function publicTenant(t: ITenant) {
 /** Unsigned: the storefront needs this before anyone is signed in. */
 router.get('/resolve', async (req: Request, res: Response) => {
   try {
-    const db = await masterDbWithinDeadline()
-    const Tenant = getTenantModel(db)
     const slug = str(req.query.slug).toLowerCase()
     const host = normalizeHostname(str(req.query.host) || req.get('x-forwarded-host') || req.hostname || '')
+    const cacheKey = `resolve:${slug || '-'}:${host || '-'}`
+    const cached = cacheGet<Record<string, unknown>>(cacheKey)
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
+      res.setHeader('X-Cache', 'HIT')
+      res.json(cached)
+      return
+    }
+
+    const db = await masterDbWithinDeadline()
+    const Tenant = getTenantModel(db)
 
     let tenant = slug && SLUG_PATTERN.test(slug) ? await Tenant.findOne({ slug }) : null
     if (!tenant && host && !isPlatformHost(host)) {
@@ -196,9 +206,12 @@ router.get('/resolve', async (req: Request, res: Response) => {
       res.status(403).json({ error: 'This store is not available.', status: tenant.status })
       return
     }
-    // Short browser/edge cache so dashboards do not stampede Render on every navigation.
+    // Short browser/edge + process cache so dashboards do not stampede Render on every navigation.
+    const payload = publicTenant(tenant)
+    cacheSet(cacheKey, payload, CACHE_TTL_MS.resolve)
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
-    res.json(publicTenant(tenant))
+    res.setHeader('X-Cache', 'MISS')
+    res.json(payload)
   } catch (err: any) {
     console.error('[Resolve] Failed:', err.message)
     res.status(503).json({ error: 'Temporarily unavailable' })

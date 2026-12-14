@@ -18,6 +18,7 @@ import {
   queryString,
   reqString,
 } from '../lib/validate.js'
+import { CACHE_TTL_MS, cacheGet, cacheSet } from '../lib/ttlCache.js'
 import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, TRIAL_DAYS, normalizePlanId, planPricePerMonth } from '../config/plans.js'
 import {
   getPlatformPaymentConfig,
@@ -114,6 +115,12 @@ router.use((req, res, next) => {
 // GET platform analytics overview
 router.get('/overview', async (req: Request, res: Response) => {
   try {
+    const cached = cacheGet<Record<string, unknown>>('admin:overview')
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT')
+      res.json(cached)
+      return
+    }
     const masterDb = await connectMasterDatabase()
     const Tenant = getTenantModel(masterDb)
     const Application = getApplicationModel(masterDb)
@@ -145,7 +152,7 @@ router.get('/overview', async (req: Request, res: Response) => {
       })
     )
 
-    res.json({
+    const payload = {
       totalGmv: perTenant.reduce((s, t) => s + t.gmv, 0),
       activeStores: activeCount,
       mrr,
@@ -154,7 +161,10 @@ router.get('/overview', async (req: Request, res: Response) => {
       totalCustomers: perTenant.reduce((s, t) => s + t.customers, 0),
       tenantsCount: tenants.length,
       unreachableStores: unreachable,
-    })
+    }
+    cacheSet('admin:overview', payload, CACHE_TTL_MS.overview)
+    res.setHeader('X-Cache', 'MISS')
+    res.json(payload)
   } catch (err) {
     serverError(res, 'overview', err, 'Failed to fetch platform overview')
   }

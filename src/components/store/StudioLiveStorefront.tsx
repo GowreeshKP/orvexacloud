@@ -117,8 +117,8 @@ export default function StudioLiveStorefront({
       try {
         // Always fetch ThemeConfig so Publish is visible without waiting for resolve cache.
         const [catalog, themeDoc] = await Promise.all([
-          apiClient.getProducts(tenant.slug).catch(() => []),
-          apiClient.getTheme(tenant.slug).catch(() => null),
+          apiClient.getProducts(tenant.slug, undefined, undefined, { lite: true }).catch(() => []),
+          apiClient.getTheme(tenant.slug, { lite: true }).catch(() => null),
         ])
         if (cancelled) return
         const fromTenant =

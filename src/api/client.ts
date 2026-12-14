@@ -72,10 +72,16 @@ class ApiClient {
   }
 
   // --- STORE PRODUCTS ---
-  async getProducts(tenantSlug: string, category?: string, search?: string): Promise<Product[]> {
+  async getProducts(
+    tenantSlug: string,
+    category?: string,
+    search?: string,
+    opts?: { lite?: boolean },
+  ): Promise<Product[]> {
     const params = new URLSearchParams()
     if (category && category !== 'all') params.set('category', category)
     if (search) params.set('search', search)
+    if (opts?.lite) params.set('lite', '1')
 
     const query = params.toString() ? `?${params.toString()}` : ''
     const data = await this.request<Product[]>(`/stores/${tenantSlug}/products${query}`)
@@ -166,8 +172,9 @@ class ApiClient {
   }
 
   // --- THEME & HERO PICTURE CUSTOMIZATION ---
-  async getTheme(tenantSlug: string): Promise<ThemeConfig | null> {
-    const data = await this.request<ThemeConfig>(`/stores/${tenantSlug}/theme`)
+  async getTheme(tenantSlug: string, opts?: { lite?: boolean }): Promise<ThemeConfig | null> {
+    const query = opts?.lite ? '?lite=1' : ''
+    const data = await this.request<ThemeConfig>(`/stores/${tenantSlug}/theme${query}`)
     if (data) return data
     const tenant = mockStore.getTenantBySlug(tenantSlug)
     return tenant ? tenant.theme : null

@@ -6,6 +6,8 @@ import { closeTenantConnection, getTenantConnection, connectMasterDatabase } fro
 import { getTenantModel } from '../models/master/Tenant.js'
 import { getRefreshTokenModel } from '../models/master/RefreshToken.js'
 import { getAuditLogModel } from '../models/master/AuditLog.js'
+import { CACHE_TTL_MS, cacheDelete, cacheGet, cacheSet } from '../lib/ttlCache.js'
+import { collectDataImages, mediaHash, parseDataUrl, rewriteDataImages } from '../lib/media.js'
 import type { IOrderItem } from '../models/tenant/Order.js'
 import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, normalizePlanId, planAllowsStorefrontStudio } from '../config/plans.js'
 import {
@@ -108,13 +110,28 @@ router.get('/products', async (req: Request, res: Response) => {
 
     const { limit, skip } = pagination(req.query, 200, 500)
     const sort = PRODUCT_SORTS[queryString(req.query.sort) || 'default'] || PRODUCT_SORTS.default
+    const lite = queryString(req.query.lite) === '1'
+    const cacheKey = `catalog:${req.tenant!.slug}:products:${lite ? 'lite' : 'full'}:${category || ''}:${search || ''}:${req.query.inStock || ''}:${queryString(req.query.sort) || ''}:${limit}:${skip}`
+    if (lite) {
+      const cached = cacheGet<{ products: unknown[]; total: number }>(cacheKey)
+      if (cached) {
+        res.setHeader('X-Total-Count', String(cached.total))
+        res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
+        res.setHeader('X-Cache', 'HIT')
+        res.json(cached.products)
+        return
+      }
+    }
     const [products, total] = await Promise.all([
       req.tenantDb!.Product.find(filter).sort(sort).skip(skip).limit(limit).lean(),
       req.tenantDb!.Product.countDocuments(filter),
     ])
+    const payload = lite ? rewriteDataImages(products, req, req.tenant!.slug) : products
+    if (lite) cacheSet(cacheKey, { products: payload, total }, CACHE_TTL_MS.catalog)
     res.setHeader('X-Total-Count', String(total))
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
-    res.json(products)
+    res.setHeader('X-Cache', lite ? 'MISS' : 'BYPASS')
+    res.json(payload)
   } catch (err) {
     sendError(res, err, 'Failed to fetch products', 'list products')
   }
@@ -129,12 +146,13 @@ function parseProductId(raw: unknown): number {
 // GET single product
 router.get('/products/:id', async (req: Request, res: Response) => {
   try {
-    const product = await req.tenantDb!.Product.findOne({ id: parseProductId(req.params.id) })
+    const product = await req.tenantDb!.Product.findOne({ id: parseProductId(req.params.id) }).lean()
     if (!product) {
       res.status(404).json({ error: 'Product not found' })
       return
     }
-    res.json(product)
+    const lite = queryString(req.query.lite) === '1'
+    res.json(lite ? rewriteDataImages(product, req, req.tenant!.slug) : product)
   } catch (err) {
     sendError(res, err, 'Failed to fetch product', 'get product')
   }
@@ -203,6 +221,8 @@ router.post('/products', ...ownerOfTenant, async (req: Request, res: Response) =
       const highest = await Product.findOne().sort({ id: -1 }).select('id')
       try {
         const saved = await new Product({ ...fields, id: (highest?.id || 0) + 1 }).save()
+        cacheDelete(`catalog:${req.tenant!.slug}:`)
+        cacheDelete(`media:${req.tenant!.slug}:`)
         res.status(201).json(saved)
         return
       } catch (err: any) {
@@ -227,6 +247,8 @@ router.put('/products/:id', ...ownerOfTenant, async (req: Request, res: Response
       res.status(404).json({ error: 'Product not found' })
       return
     }
+    cacheDelete(`catalog:${req.tenant!.slug}:`)
+    cacheDelete(`media:${req.tenant!.slug}:`)
     res.json(updated)
   } catch (err) {
     sendError(res, err, 'Failed to update product', 'update product')
@@ -241,6 +263,8 @@ router.delete('/products/:id', ...ownerOfTenant, async (req: Request, res: Respo
       res.status(404).json({ error: 'Product not found' })
       return
     }
+    cacheDelete(`catalog:${req.tenant!.slug}:`)
+    cacheDelete(`media:${req.tenant!.slug}:`)
     res.json({ success: true, message: 'Product deleted from store database' })
   } catch (err) {
     sendError(res, err, 'Failed to delete product', 'delete product')
@@ -253,11 +277,70 @@ router.delete('/products/:id', ...ownerOfTenant, async (req: Request, res: Respo
 
 router.get('/theme', async (req: Request, res: Response) => {
   try {
+    const lite = queryString(req.query.lite) === '1'
+    const cacheKey = `catalog:${req.tenant!.slug}:theme:${lite ? 'lite' : 'full'}`
+    if (lite) {
+      const cached = cacheGet<unknown>(cacheKey)
+      if (cached) {
+        res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
+        res.setHeader('X-Cache', 'HIT')
+        res.json(cached)
+        return
+      }
+    }
     const themeDoc = await req.tenantDb!.ThemeConfig.findOne().lean()
+    const raw = themeDoc || req.tenant!.theme
+    const payload = lite ? rewriteDataImages(raw, req, req.tenant!.slug) : raw
+    if (lite) cacheSet(cacheKey, payload, CACHE_TTL_MS.catalog)
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120')
-    res.json(themeDoc || req.tenant!.theme)
+    res.setHeader('X-Cache', lite ? 'MISS' : 'BYPASS')
+    res.json(payload)
   } catch (err) {
     sendError(res, err, 'Failed to fetch theme', 'get theme')
+  }
+})
+
+/** Public decoded catalog/theme images. JSON payloads stay small; browsers cache the bytes. */
+router.get('/media/:hash', async (req: Request, res: Response) => {
+  try {
+    const hash = String(req.params.hash || '')
+    if (!/^[a-f0-9]{24}$/.test(hash)) {
+      res.status(400).json({ error: 'Invalid media id.' })
+      return
+    }
+    const slug = req.tenant!.slug
+    const cacheKey = `media:${slug}:${hash}`
+    const cached = cacheGet<{ mime: string; buffer: Buffer }>(cacheKey)
+    const send = (mime: string, buffer: Buffer) => {
+      res.setHeader('Content-Type', mime)
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800')
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin')
+      res.send(buffer)
+    }
+    if (cached) {
+      send(cached.mime, cached.buffer)
+      return
+    }
+
+    const [products, themeDoc, orders] = await Promise.all([
+      req.tenantDb!.Product.find().select('imgMain images').lean(),
+      req.tenantDb!.ThemeConfig.findOne().lean(),
+      req.tenantDb!.Order.find().select('items.image').limit(200).lean(),
+    ])
+    const found = collectDataImages(products)
+    collectDataImages(themeDoc, found)
+    collectDataImages(req.tenant!.theme, found)
+    collectDataImages(orders, found)
+    const dataUrl = found.get(hash)
+    const parsed = dataUrl ? parseDataUrl(dataUrl) : null
+    if (!parsed) {
+      res.status(404).json({ error: 'Media not found.' })
+      return
+    }
+    cacheSet(cacheKey, parsed, CACHE_TTL_MS.media)
+    send(parsed.mime, parsed.buffer)
+  } catch (err) {
+    sendError(res, err, 'Failed to load media', 'media')
   }
 })
 
@@ -405,6 +488,8 @@ router.put('/theme', ...ownerOfTenant, async (req: Request, res: Response) => {
     const mirror = Object.fromEntries(Object.entries(updates).map(([k, v]) => [`theme.${k}`, v]))
     await getTenantModel(masterDb).updateOne({ slug: req.tenant!.slug }, { $set: mirror })
 
+    cacheDelete(`catalog:${req.tenant!.slug}:`)
+    cacheDelete(`media:${req.tenant!.slug}:`)
     res.json({ success: true, theme: savedTheme })
   } catch (err) {
     sendError(res, err, 'Failed to update theme', 'update theme')
@@ -460,6 +545,9 @@ router.post('/studio-publish', ...ownerOfTenant, async (req: Request, res: Respo
       },
     )
 
+    cacheDelete(`catalog:${req.tenant!.slug}:`)
+    cacheDelete(`media:${req.tenant!.slug}:`)
+    cacheDelete(`resolve:${req.tenant!.slug}:`)
     res.json({ success: true, version, publishedAt })
   } catch (err) {
     sendError(res, err, 'Failed to publish storefront', 'studio publish')
@@ -510,6 +598,8 @@ router.put('/profile', ...ownerOfTenant, async (req: Request, res: Response) => 
     if (logo !== undefined) {
       await req.tenantDb!.ThemeConfig.findOneAndUpdate({}, { $set: { logoUrl: logo } }, { upsert: true })
     }
+    cacheDelete(`resolve:${req.tenant!.slug}`)
+    cacheDelete(`catalog:${req.tenant!.slug}:`)
     res.json({ success: true, tenant: updated })
   } catch (err) {
     sendError(res, err, 'Failed to update store profile', 'update profile')
@@ -527,11 +617,11 @@ router.get('/orders', ...staffOfTenant, async (req: Request, res: Response) => {
     const filter = status ? { status } : {}
     const { limit, skip } = pagination(req.query, 50, 200)
     const [orders, total] = await Promise.all([
-      req.tenantDb!.Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      req.tenantDb!.Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
       req.tenantDb!.Order.countDocuments(filter),
     ])
     res.setHeader('X-Total-Count', String(total))
-    res.json(orders)
+    res.json(rewriteDataImages(orders, req, req.tenant!.slug))
   } catch (err) {
     sendError(res, err, 'Failed to fetch orders', 'list orders')
   }
@@ -567,7 +657,7 @@ router.get('/orders/mine', checkoutLimiter, async (req: Request, res: Response) 
         courier: order.courier,
         awb: order.awb,
         estimatedDelivery: order.estimatedDelivery,
-        items: order.items,
+        items: rewriteDataImages(order.items, req, req.tenant!.slug),
         subtotal: order.subtotal,
         discount: order.discount,
         shipping: order.shipping,
@@ -614,7 +704,7 @@ router.get('/orders/track', checkoutLimiter, async (req: Request, res: Response)
       courier: order.courier,
       awb: order.awb,
       estimatedDelivery: order.estimatedDelivery,
-      items: order.items,
+      items: rewriteDataImages(order.items, req, req.tenant!.slug),
       subtotal: order.subtotal,
       discount: order.discount,
       shipping: order.shipping,

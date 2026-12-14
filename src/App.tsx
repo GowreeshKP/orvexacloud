@@ -5159,7 +5159,7 @@ function TenantStorefront({ tenant }: { tenant: TenantConfig }) {
     let cancelled = false
     // Show local cache immediately, then replace with the live API catalog (including empty).
     setTenantProducts(mockStore.getProducts(activeTenant.id))
-    apiClient.getProducts(activeTenant.slug).then((list) => {
+    apiClient.getProducts(activeTenant.slug, undefined, undefined, { lite: true }).then((list) => {
       if (cancelled || !Array.isArray(list)) return
       setTenantProducts(list)
       mockStore.setProducts(activeTenant.id, list)
