@@ -5133,6 +5133,11 @@ export default function App() {
 
 function StorefrontRouter({ tenant }: { tenant: TenantConfig }) {
   const [useLegacy, setUseLegacy] = useState(() => !shouldUseStudioStorefront(tenant))
+  const handBuilt = tenant.storefrontMode === 'handbuilt' || tenant.plan === 'enterprise'
+
+  if (handBuilt) {
+    return <EnterpriseHandBuiltStorefront tenant={tenant} />
+  }
 
   if (!useLegacy && shouldUseStudioStorefront(tenant)) {
     return (
@@ -5144,6 +5149,39 @@ function StorefrontRouter({ tenant }: { tenant: TenantConfig }) {
   }
 
   return <TenantStorefront tenant={tenant} />
+}
+
+function EnterpriseHandBuiltStorefront({ tenant }: { tenant: TenantConfig }) {
+  const liveUrl = (tenant.enterpriseSiteStatus === 'live' && (tenant.enterpriseSiteUrl || (tenant.customDomainVerified && tenant.customDomain ? `https://${tenant.customDomain}` : ''))) || ''
+
+  useEffect(() => {
+    if (!liveUrl) return
+    const here = window.location.href.replace(/\/$/, '')
+    const target = liveUrl.replace(/\/$/, '')
+    if (here !== target && !here.startsWith(`${target}/`)) {
+      window.location.replace(liveUrl)
+    }
+  }, [liveUrl])
+
+  if (liveUrl) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f6f3ee] px-6">
+        <p className="text-sm text-black/60">Opening {tenant.brandName}…</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#f6f3ee] px-6">
+      <div className="max-w-md text-center space-y-3">
+        <p className="text-xs uppercase tracking-[0.2em] text-black/40">Enterprise Plus</p>
+        <h1 className="text-2xl font-semibold text-black/80">{tenant.brandName}</h1>
+        <p className="text-sm text-black/60 leading-relaxed">
+          This store is being prepared. The hand-built website will open on the brand domain once Super Admin connects it.
+        </p>
+      </div>
+    </div>
+  )
 }
 
 function TenantStorefront({ tenant }: { tenant: TenantConfig }) {

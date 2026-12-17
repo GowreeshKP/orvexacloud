@@ -52,6 +52,12 @@ export interface TenantConfig {
   storefrontThemeVersion?: number
   storefrontPublishedAt?: string
   storefrontThemeUrl?: string
+  storefrontMode?: 'template' | 'handbuilt'
+  enterpriseSiteStatus?: 'pending' | 'building' | 'live' | 'disconnected' | ''
+  enterpriseSiteUrl?: string
+  enterpriseSiteConnectedAt?: string
+  enterpriseSiteLastCheckedAt?: string
+  enterpriseSiteLastError?: string
 }
 
 export interface ThemeConfig {
@@ -120,7 +126,7 @@ export interface TenantApplication {
   message: string
   submittedAt: string
   // 'waitlist' = early-access signup from a country that has not launched; never provisioned.
-  status: 'pending' | 'approved' | 'rejected' | 'waitlist'
+  status: 'pending' | 'needs_info' | 'approved' | 'rejected' | 'waitlist'
   // Fields below arrive with marketing-site signups (POST /api/public/signups).
   channel?: 'admin' | 'website'
   requestedPlan?: { id: string; name?: string; cycle?: 'monthly' | 'yearly'; currency?: string; total?: number; trialDays?: number }

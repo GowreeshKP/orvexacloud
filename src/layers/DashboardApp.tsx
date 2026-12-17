@@ -376,7 +376,9 @@ export default function DashboardApp() {
           })}
           {!canCustomiseStorefront && (
             <p className="small muted" style={{ padding: '8px 14px 4px', lineHeight: 1.4 }}>
-              Storefront customise is on Enterprise Plus.
+              {tenant?.plan === 'enterprise' || tenant?.storefrontMode === 'handbuilt'
+                ? 'This Enterprise store uses a hand-built site connected by Super Admin.'
+                : 'Starter and Growth Pro use the standard storefront.'}
             </p>
           )}
         </nav>
@@ -508,7 +510,7 @@ function DashboardOverview({ onNavigate }: { onNavigate: (view: DashboardView) =
     { label: 'Add your first product', done: stats.orderCount > 0 || !isTemplate },
     ...(canStudio
       ? [{ label: 'Customise your storefront', done: !isTemplate || Boolean(tenant?.storefrontStudioEnabled) }]
-      : [{ label: 'Upgrade to Enterprise Plus for Storefront Studio', done: false }]),
+      : [{ label: tenant?.plan === 'enterprise' ? 'Hand-built site connected by Orvexa' : 'Manage products and orders from this dashboard', done: tenant?.enterpriseSiteStatus === 'live' }]),
     { label: 'Set up your custom domain', done: !!tenant?.customDomain },
     { label: 'Receive your first order', done: stats.orderCount > 0 },
   ]
@@ -2557,7 +2559,7 @@ function TenantSubscriptionBilling({
           )}
           {paymentState === 'custom' && (
             <p className="text-xs text-indigo-700 mt-1">
-              Enterprise Plus is custom-priced. Storefront Studio customise is included. Contact Orvexa for your quote and renewal.
+              Enterprise Plus is custom-priced. Orvexa builds and hosts the store site on your domain, then connects it to this dashboard for products, orders, and delivery.
             </p>
           )}
           {typeof total === 'number' && total > 0 && needsPayment && (

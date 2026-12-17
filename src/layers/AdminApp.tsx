@@ -616,16 +616,31 @@ function PlatformOverview({
 // 2. Application Queue
 // =====================================================
 function ApplicationQueue() {
-  const { applications, syncError, syncing, approve, reject, refresh } = useAdminApplications()
+  const { applications, syncError, syncing, approve, reject, createApplication, refresh } = useAdminApplications()
+  const { tenants, connectEnterpriseSite } = useAdminTenants()
   const [provisionMessage, setProvisionMessage] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [slugEdits, setSlugEdits] = useState<Record<string, string>>({})
-  const [tab, setTab] = useState<'live' | 'waitlist'>('live')
-  const pending = applications.filter((a) => a.status === 'pending')
+  const [tab, setTab] = useState<'pending' | 'approved' | 'rejected' | 'all' | 'waitlist'>('pending')
+  const [creating, setCreating] = useState(false)
+  const [createBusy, setCreateBusy] = useState(false)
+  const [draft, setDraft] = useState({
+    brandName: '',
+    ownerName: '',
+    ownerEmail: '',
+    ownerPhone: '',
+    requestedSubdomain: '',
+    plan: 'starter' as 'starter' | 'pro' | 'enterprise',
+    category: '',
+  })
+  const [siteDrafts, setSiteDrafts] = useState<Record<string, string>>({})
+  const pending = applications.filter((a) => a.status === 'pending' || a.status === 'needs_info')
+  const approved = applications.filter((a) => a.status === 'approved')
+  const rejected = applications.filter((a) => a.status === 'rejected')
   const waitlist = applications.filter((a) => a.status === 'waitlist')
-  const processed = applications.filter((a) => a.status === 'approved' || a.status === 'rejected')
   const websitePending = pending.filter((a) => a.channel === 'website')
+  const tenantBySlug = new Map(tenants.map((t) => [t.slug, t]))
 
   const handleReject = async (id: string) => {
     setBusyId(id)
@@ -685,15 +700,64 @@ function ApplicationQueue() {
         <div>
           <h1>Merchant applications</h1>
           <p className="sub">
-            Forms from marketing-site-orvexacloud land here for approve or reject.
+            Cloud applications load here: pending review and already approved stores.
             {websitePending.length > 0 ? ` ${websitePending.length} from the marketing site awaiting review.` : ''}
             {syncing ? ' Syncing…' : ''}
           </p>
         </div>
-        <button type="button" className="btn btn-outline btn-sm" onClick={() => refresh()}>
-          Refresh queue
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => refresh()}>
+            Refresh queue
+          </button>
+          <button type="button" className="btn btn-gold btn-sm" onClick={() => setCreating((v) => !v)}>
+            {creating ? 'Close form' : 'Create application'}
+          </button>
+        </div>
       </div>
+
+      {creating && (
+        <form
+          className="card card-pad"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            setCreateBusy(true)
+            setErrorMessage(null)
+            const { error } = await createApplication({
+              ...draft,
+              requestedSubdomain: draft.requestedSubdomain.trim().toLowerCase(),
+              ownerEmail: draft.ownerEmail.trim().toLowerCase(),
+            })
+            setCreateBusy(false)
+            if (error) {
+              setErrorMessage(error)
+              return
+            }
+            setCreating(false)
+            setTab('pending')
+            setDraft({ brandName: '', ownerName: '', ownerEmail: '', ownerPhone: '', requestedSubdomain: '', plan: 'starter', category: '' })
+            setProvisionMessage('Application saved to the cloud queue. Approve it to create the isolated tenant.')
+          }}
+        >
+          <p className="section-title">Create application</p>
+          <p className="card-sub" style={{ marginBottom: 12 }}>Saved to the live master database. Approve it to create the tenant admin, isolated data, and store access.</p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+            <input className="input" required placeholder="Brand name" value={draft.brandName} onChange={(e) => setDraft((d) => ({ ...d, brandName: e.target.value, requestedSubdomain: d.requestedSubdomain || e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '') }))} />
+            <input className="input" required placeholder="Owner name" value={draft.ownerName} onChange={(e) => setDraft((d) => ({ ...d, ownerName: e.target.value }))} />
+            <input className="input" required type="email" placeholder="Owner email" value={draft.ownerEmail} onChange={(e) => setDraft((d) => ({ ...d, ownerEmail: e.target.value }))} />
+            <input className="input" placeholder="Owner phone" value={draft.ownerPhone} onChange={(e) => setDraft((d) => ({ ...d, ownerPhone: e.target.value }))} />
+            <input className="input" required placeholder="Store slug" value={draft.requestedSubdomain} onChange={(e) => setDraft((d) => ({ ...d, requestedSubdomain: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') }))} />
+            <input className="input" placeholder="Category" value={draft.category} onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value }))} />
+            <select className="select" value={draft.plan} onChange={(e) => setDraft((d) => ({ ...d, plan: e.target.value as 'starter' | 'pro' | 'enterprise' }))}>
+              {PLAN_IDS.map((id) => (
+                <option key={id} value={id}>{PLAN_CATALOG[id].label}</option>
+              ))}
+            </select>
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ marginTop: 12 }} disabled={createBusy}>
+            {createBusy ? 'Saving…' : 'Save to cloud queue'}
+          </button>
+        </form>
+      )}
 
       {syncError && (
         <div className="callout" style={{ background: 'var(--gold-soft)', borderColor: 'var(--gold-edge)', justifyContent: 'space-between' }}>
@@ -703,17 +767,21 @@ function ApplicationQueue() {
       )}
 
       <div className="tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === 'live'} className="tab" onClick={() => setTab('live')}>
-          Store applications <span className="count">{pending.length}</span>
+        <button type="button" role="tab" aria-selected={tab === 'pending'} className="tab" onClick={() => setTab('pending')}>
+          Pending <span className="count">{pending.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'approved'} className="tab" onClick={() => setTab('approved')}>
+          Approved <span className="count">{approved.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'rejected'} className="tab" onClick={() => setTab('rejected')}>
+          Rejected <span className="count">{rejected.length}</span>
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'all'} className="tab" onClick={() => setTab('all')}>
+          All <span className="count">{applications.length}</span>
         </button>
         <button type="button" role="tab" aria-selected={tab === 'waitlist'} className="tab" onClick={() => setTab('waitlist')}>
           Early-access waitlist <span className="count">{waitlist.length}</span>
         </button>
-        {processed.length > 0 && (
-          <span className="tab" style={{ marginLeft: 'auto', cursor: 'default', color: 'var(--muted)' }}>
-            Reviewed <span className="count">{processed.length}</span>
-          </span>
-        )}
       </div>
 
       {tab === 'waitlist' ? (
@@ -755,6 +823,87 @@ function ApplicationQueue() {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      ) : tab === 'approved' || tab === 'rejected' || tab === 'all' ? (
+        <div className="card">
+          <div className="card-head">
+            <div>
+              <h3 className="card-title">{tab === 'approved' ? 'Approved applications' : tab === 'rejected' ? 'Rejected applications' : 'All applications'}</h3>
+              <p className="card-sub">Live cloud records. Approved rows show the tenant created from this dashboard.</p>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Brand</th>
+                  <th>Plan</th>
+                  <th>Created store</th>
+                  <th>Email</th>
+                  <th>Enterprise site</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(tab === 'approved' ? approved : tab === 'rejected' ? rejected : applications.filter((a) => a.status !== 'waitlist')).map((app) => {
+                  const tenant = tenantBySlug.get(app.requestedSlug)
+                  const enterprise = tenant?.plan === 'enterprise' || tenant?.storefrontMode === 'handbuilt'
+                  return (
+                    <tr key={app.id}>
+                      <td>
+                        <span className={`pill mono ${app.status === 'approved' ? 'leaf' : app.status === 'rejected' ? 'coral' : 'gold'}`}>
+                          {app.status}
+                        </span>
+                      </td>
+                      <td className="cell-main">{app.brandName}</td>
+                      <td>{app.requestedPlan?.id ? PLAN_CATALOG[normalizePlanId(app.requestedPlan.id)].label : tenant ? PLAN_CATALOG[tenant.plan].label : '—'}</td>
+                      <td className="cell-sub mono">
+                        {tenant ? (
+                          <>
+                            <div>{storeAddress(tenant.slug)}</div>
+                            <a href={sellerPortalUrl(tenant.slug)} target="_blank" rel="noreferrer">Tenant admin ↗</a>
+                          </>
+                        ) : app.status === 'approved' ? 'Tenant record missing' : '—'}
+                      </td>
+                      <td className="cell-sub mono">{app.ownerEmail}</td>
+                      <td>
+                        {enterprise && tenant ? (
+                          <div className="col" style={{ gap: 6, minWidth: 220 }}>
+                            <span className={`pill mono ${tenant.enterpriseSiteStatus === 'live' ? 'leaf' : 'gold'}`}>
+                              {tenant.enterpriseSiteStatus || 'pending'}
+                            </span>
+                            {tenant.enterpriseSiteConnectedAt && <span className="muted small">Connected {tenant.enterpriseSiteConnectedAt.slice(0, 16).replace('T', ' ')}</span>}
+                            {tenant.enterpriseSiteLastCheckedAt && <span className="muted small">Checked {tenant.enterpriseSiteLastCheckedAt.slice(0, 16).replace('T', ' ')}</span>}
+                            {tenant.enterpriseSiteLastError && <span className="small" style={{ color: 'var(--coral)' }}>{tenant.enterpriseSiteLastError}</span>}
+                            <input
+                              className="input"
+                              placeholder="https://www.brand.in"
+                              value={siteDrafts[tenant.id] ?? tenant.enterpriseSiteUrl ?? ''}
+                              onChange={(e) => setSiteDrafts((s) => ({ ...s, [tenant.id]: e.target.value }))}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              disabled={busyId === tenant.id}
+                              onClick={async () => {
+                                setBusyId(tenant.id)
+                                const result = await connectEnterpriseSite(tenant.id, { siteUrl: siteDrafts[tenant.id] ?? tenant.enterpriseSiteUrl ?? '' })
+                                setBusyId(null)
+                                if (result.error) setErrorMessage(result.error)
+                                else setProvisionMessage(result.status === 'live' ? `${tenant.brandName} site is connected.` : `${tenant.brandName} site saved. ${result.lastError || 'Check is still building.'}`)
+                              }}
+                            >
+                              Connect / check
+                            </button>
+                          </div>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       ) : (
@@ -869,43 +1018,6 @@ function ApplicationQueue() {
             </div>
           )}
 
-          {/* Processed archive */}
-          {processed.length > 0 && (
-            <div className="card">
-              <div className="card-head">
-                <div>
-                  <h3 className="card-title">Recently processed</h3>
-                  <p className="card-sub">{processed.length} reviewed applications</p>
-                </div>
-              </div>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Status</th>
-                      <th>Brand</th>
-                      <th>Domain</th>
-                      <th>Email</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {processed.map((app) => (
-                      <tr key={app.id}>
-                        <td>
-                          <span className={`pill mono ${app.status === 'approved' ? 'leaf' : 'coral'}`}>
-                            {app.status}
-                          </span>
-                        </td>
-                        <td className="cell-main">{app.brandName}</td>
-                        <td className="cell-sub mono">{storeAddress(app.requestedSlug)}</td>
-                        <td className="cell-sub mono">{app.ownerEmail}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </>
       )}
     </div>
@@ -939,7 +1051,7 @@ function ClientLeadsCRM({ onSwitchView }: { onSwitchView: (v: AdminView) => void
       <div className="grid cols-4">
         <div className="card kpi">
           <div className="kpi-label">Website inquiries</div>
-          <div className="kpi-value">{applications.length + 18}</div>
+          <div className="kpi-value">{applications.length}</div>
           <div className="kpi-foot"><span className="muted small">Form submissions</span></div>
         </div>
         <div className="card kpi">
@@ -954,7 +1066,7 @@ function ClientLeadsCRM({ onSwitchView }: { onSwitchView: (v: AdminView) => void
         </div>
         <div className="card kpi">
           <div className="kpi-label">Conversion rate</div>
-          <div className="kpi-value" style={{ color: '#8b5cf6' }}>82.4%</div>
+          <div className="kpi-value" style={{ color: '#8b5cf6' }}>{applications.length ? `${Math.round((applications.filter((a) => a.status === 'approved').length / applications.length) * 100)}%` : '0%'}</div>
           <div className="kpi-foot"><span className="muted small">Lead to store</span></div>
         </div>
       </div>
@@ -1084,7 +1196,8 @@ type TenantProbe = {
 }
 
 function TenantDirectory({ onOpenProvisionModal }: { onOpenProvisionModal?: () => void }) {
-  const { tenants, syncing, syncError, suspend, reactivate, changePlan, refresh } = useAdminTenants()
+  const { tenants, syncing, syncError, suspend, reactivate, changePlan, connectEnterpriseSite, refresh } = useAdminTenants()
+  const [siteDrafts, setSiteDrafts] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
   const [inspectTenant, setInspectTenant] = useState<TenantConfig | null>(null)
   const [credentialsTenant, setCredentialsTenant] = useState<TenantConfig | null>(null)
@@ -1282,6 +1395,32 @@ ENABLE_CUSTOMER_REVIEWS=${t.theme.enableReviews}`
                           <option key={id} value={id}>{PLAN_CATALOG[id].label}</option>
                         ))}
                       </select>
+                      {tenant.plan === 'enterprise' && (
+                        <div className="col" style={{ gap: 6, marginTop: 8 }}>
+                          <span className={`pill mono ${tenant.enterpriseSiteStatus === 'live' ? 'leaf' : 'gold'}`}>
+                            Site {tenant.enterpriseSiteStatus || 'pending'}
+                          </span>
+                          {tenant.enterpriseSiteLastCheckedAt && (
+                            <span className="muted small">Checked {tenant.enterpriseSiteLastCheckedAt.slice(0, 16).replace('T', ' ')}</span>
+                          )}
+                          <input
+                            className="input"
+                            placeholder="https://www.brand.in"
+                            value={siteDrafts[tenant.id] ?? tenant.enterpriseSiteUrl ?? ''}
+                            onChange={(e) => setSiteDrafts((s) => ({ ...s, [tenant.id]: e.target.value }))}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={async () => {
+                              const result = await connectEnterpriseSite(tenant.id, { siteUrl: siteDrafts[tenant.id] ?? tenant.enterpriseSiteUrl ?? '' })
+                              showToast(result.error || (result.status === 'live' ? `${tenant.brandName} site connected.` : result.lastError || 'Site saved, not live yet.'))
+                            }}
+                          >
+                            Connect site
+                          </button>
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span className={`pill mono ${tenant.status === 'active' ? 'leaf' : 'coral'}`}>
@@ -1575,7 +1714,7 @@ function BillingManager() {
       <div className="card card-pad">
         <p className="section-title">Platform Razorpay (tenant subscriptions)</p>
         <p className="card-sub" style={{ marginBottom: 14 }}>
-          Applicants register free (Starter, Growth Pro, or Enterprise Plus). After you approve a store, Starter / Growth Pro tenants pay from their dashboard with these keys. Enterprise Plus is custom-priced — open Storefront Studio to customise templates. No signup auto-pay.
+          Applicants register free (Starter, Growth Pro, or Enterprise Plus). After you approve a store, Starter / Growth Pro tenants pay from their dashboard with these keys. Enterprise Plus is custom-priced — approve it here, then connect the hand-built site on their domain. No signup auto-pay.
           {payMeta.mode ? ` Mode: ${payMeta.mode}.` : ''}
           {payMeta.source ? ` Source: ${payMeta.source}.` : ''}
         </p>

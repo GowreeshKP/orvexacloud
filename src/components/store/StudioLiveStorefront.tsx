@@ -201,6 +201,7 @@ export default function StudioLiveStorefront({
 
 export function shouldUseStudioStorefront(tenant: TenantConfig | null | undefined): boolean {
   if (!tenant) return false
+  if (tenant.storefrontMode === 'handbuilt' || tenant.plan === 'enterprise') return false
   const published = (tenant.theme as { studioPublished?: unknown } | undefined)?.studioPublished
   return Boolean(tenant.storefrontStudioEnabled || tenant.storefrontThemeVersion || published)
 }

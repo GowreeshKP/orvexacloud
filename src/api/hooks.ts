@@ -363,6 +363,12 @@ function fromBackendTenant(t: Record<string, any>): TenantConfig {
     status: t.status || 'active',
     plan: normalizePlanId(t.plan),
     storefrontStudioEnabled: Boolean(t.storefrontStudioEnabled),
+    storefrontMode: t.storefrontMode === 'handbuilt' || normalizePlanId(t.plan) === 'enterprise' ? 'handbuilt' : 'template',
+    enterpriseSiteStatus: t.enterpriseSiteStatus || (normalizePlanId(t.plan) === 'enterprise' ? 'pending' : ''),
+    enterpriseSiteUrl: t.enterpriseSiteUrl || '',
+    enterpriseSiteConnectedAt: t.enterpriseSiteConnectedAt || '',
+    enterpriseSiteLastCheckedAt: t.enterpriseSiteLastCheckedAt || '',
+    enterpriseSiteLastError: t.enterpriseSiteLastError || '',
     customDomain: t.customDomain || '',
     customDomainVerified: Boolean(t.customDomainVerified),
     customMongoUri: t.customMongoUri || undefined,
@@ -405,6 +411,7 @@ export function useAdminTenants(): {
   suspend: (id: string) => void
   reactivate: (id: string) => void
   changePlan: (id: string, plan: 'starter' | 'pro' | 'enterprise') => void
+  connectEnterpriseSite: (id: string, data: { siteUrl: string; domain?: string; clear?: boolean }) => Promise<{ error?: string; status?: string; lastError?: string }>
   provisionTenant: (data: {
     brandName: string
     slug: string
@@ -509,6 +516,24 @@ export function useAdminTenants(): {
     })()
   }, [syncFromBackend])
 
+  const connectEnterpriseSite = useCallback(async (id: string, data: { siteUrl: string; domain?: string; clear?: boolean }) => {
+    try {
+      const res = await adminApiFetch(`/admin/tenants/${encodeURIComponent(id)}/enterprise-site`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) return { error: (body as { error?: string }).error || `Could not connect site (HTTP ${res.status}).` }
+      await syncFromBackend()
+      return {
+        status: (body as { enterpriseSiteStatus?: string }).enterpriseSiteStatus,
+        lastError: (body as { enterpriseSiteLastError?: string }).enterpriseSiteLastError,
+      }
+    } catch {
+      return { error: 'Platform API unreachable. Site connection was not saved.' }
+    }
+  }, [syncFromBackend])
+
   const provisionTenant = useCallback(
     async (data: {
       brandName: string
@@ -565,7 +590,7 @@ export function useAdminTenants(): {
     void syncFromBackend()
   }, [refresh, syncFromBackend])
 
-  return { tenants, syncing, syncError, suspend, reactivate, changePlan, provisionTenant, refresh: reload }
+  return { tenants, syncing, syncError, suspend, reactivate, changePlan, connectEnterpriseSite, provisionTenant, refresh: reload }
 }
 
 // Shape of an Application document returned by GET /api/admin/applications.
@@ -683,6 +708,15 @@ export function useAdminApplications(): {
   syncing: boolean
   approve: (id: string, slug?: string) => Promise<{ tenant: TenantConfig | null; error?: string; welcomeEmailSent?: boolean }>
   reject: (id: string, reviewNotes?: string) => Promise<{ error?: string }>
+  createApplication: (data: {
+    brandName: string
+    ownerName: string
+    ownerEmail: string
+    ownerPhone?: string
+    requestedSubdomain: string
+    plan: 'starter' | 'pro' | 'enterprise'
+    category?: string
+  }) => Promise<{ error?: string }>
   refresh: () => void
 } {
   const [applications, setApplications] = useState<TenantApplication[]>([])
@@ -764,12 +798,44 @@ export function useAdminApplications(): {
     return {}
   }, [])
 
+  const createApplication = useCallback(async (data: {
+    brandName: string
+    ownerName: string
+    ownerEmail: string
+    ownerPhone?: string
+    requestedSubdomain: string
+    plan: 'starter' | 'pro' | 'enterprise'
+    category?: string
+  }) => {
+    try {
+      const res = await adminApiFetch('/admin/applications', {
+        method: 'POST',
+        body: JSON.stringify({
+          brandName: data.brandName,
+          ownerName: data.ownerName,
+          ownerEmail: data.ownerEmail,
+          ownerPhone: data.ownerPhone || '',
+          requestedSubdomain: data.requestedSubdomain,
+          plan: data.plan,
+          category: data.category || '',
+        }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) return { error: (body as { error?: string }).error || `Could not create application (HTTP ${res.status}).` }
+      await syncFromBackend()
+      window.dispatchEvent(new Event('orvexa:applications-changed'))
+      return {}
+    } catch {
+      return { error: 'Platform API unreachable. Application was not saved to the cloud.' }
+    }
+  }, [syncFromBackend])
+
   const reload = useCallback(() => {
     refresh()
     void syncFromBackend()
   }, [refresh, syncFromBackend])
 
-  return { applications, syncError, syncing, approve, reject, refresh: reload }
+  return { applications, syncError, syncing, approve, reject, createApplication, refresh: reload }
 }
 
 export function usePlatformStats(): { stats: PlatformStats | null; loading: boolean } {
