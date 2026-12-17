@@ -14,7 +14,8 @@ import { Router, raw, type Request, type Response } from 'express'
 import crypto from 'crypto'
 import type { Connection } from 'mongoose'
 import { connectMasterDatabase } from '../config/db.js'
-import { PLATFORM_ROOT_DOMAIN } from '../config/plans.js'
+import { PLATFORM_ROOT_DOMAIN, planUsesHandBuiltSite } from '../config/plans.js'
+import { normalizeEnterpriseSiteStatus } from '../lib/enterpriseSite.js'
 import { getApplicationModel, type IApplication } from '../models/master/Application.js'
 import { getTenantModel, tenantAllowsSignIn, type ITenant } from '../models/master/Tenant.js'
 import { getAuditLogModel } from '../models/master/AuditLog.js'
@@ -158,10 +159,13 @@ function publicTenant(t: ITenant) {
     niche: t.niche || '',
     categories: t.categories || [],
     theme: publicTheme(theme),
-    storefrontStudioEnabled: Boolean(t.storefrontStudioEnabled),
-    storefrontThemeVersion: t.storefrontThemeVersion || 0,
-    storefrontPublishedAt: t.storefrontPublishedAt || '',
-    storefrontThemeUrl: t.storefrontThemeUrl || '',
+    storefrontStudioEnabled: planUsesHandBuiltSite(t.plan) ? false : Boolean(t.storefrontStudioEnabled),
+    storefrontThemeVersion: planUsesHandBuiltSite(t.plan) ? 0 : t.storefrontThemeVersion || 0,
+    storefrontPublishedAt: planUsesHandBuiltSite(t.plan) ? '' : t.storefrontPublishedAt || '',
+    storefrontThemeUrl: planUsesHandBuiltSite(t.plan) ? '' : t.storefrontThemeUrl || '',
+    storefrontMode: planUsesHandBuiltSite(t.plan) ? 'handbuilt' : 'template',
+    enterpriseSiteStatus: normalizeEnterpriseSiteStatus(t.enterpriseSiteStatus, t.plan),
+    enterpriseSiteUrl: planUsesHandBuiltSite(t.plan) ? t.enterpriseSiteUrl || '' : '',
     createdAt: t.createdAt,
     portalPath: `/${t.slug}`,
     dashboardPath: `/dashboard/${t.slug}`,

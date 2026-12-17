@@ -51,6 +51,12 @@ export interface ITenant extends Document {
   storefrontThemeVersion?: number
   storefrontPublishedAt?: string
   storefrontThemeUrl?: string
+  /** Enterprise hand-built site: pending until Super Admin connects the hosted domain. */
+  enterpriseSiteStatus?: 'pending' | 'building' | 'live' | 'disconnected'
+  enterpriseSiteUrl?: string
+  enterpriseSiteConnectedAt?: string
+  enterpriseSiteLastCheckedAt?: string
+  enterpriseSiteLastError?: string
   storeType?: string
   niche?: string
   categories?: Array<{ id: string; name: string; slug: string; desc?: string; image?: string }>
@@ -147,6 +153,11 @@ export const TenantSchema = new Schema<ITenant>(
     storefrontThemeVersion: { type: Number, default: 0 },
     storefrontPublishedAt: { type: String, default: '' },
     storefrontThemeUrl: { type: String, default: '' },
+    enterpriseSiteStatus: { type: String, enum: ['pending', 'building', 'live', 'disconnected'], default: undefined },
+    enterpriseSiteUrl: { type: String, default: '' },
+    enterpriseSiteConnectedAt: { type: String, default: '' },
+    enterpriseSiteLastCheckedAt: { type: String, default: '' },
+    enterpriseSiteLastError: { type: String, default: '' },
     storeType: { type: String, default: '' },
     niche: { type: String, default: '' },
     categories: {

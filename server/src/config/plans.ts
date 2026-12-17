@@ -28,8 +28,12 @@ export function normalizePlanId(id: unknown): PlanId {
   return 'starter'
 }
 
-/** Storefront Studio (customise / publish themes) is Enterprise Plus only. */
-export function planAllowsStorefrontStudio(plan: unknown): boolean {
+/** Storefront Studio templates are retired. Enterprise Plus uses a hand-built site. */
+export function planAllowsStorefrontStudio(_plan: unknown): boolean {
+  return false
+}
+
+export function planUsesHandBuiltSite(plan: unknown): boolean {
   return normalizePlanId(plan) === 'enterprise'
 }
 

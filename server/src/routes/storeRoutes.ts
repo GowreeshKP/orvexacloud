@@ -474,7 +474,7 @@ router.put('/theme', ...ownerOfTenant, async (req: Request, res: Response) => {
     const studioKeys = ['studioDraft', 'studioPublished', 'studioDraftRevision', 'studioPublishedVersion', 'studioPublishedAt', 'studioPublishedNote']
     if (!planAllowsStorefrontStudio(req.tenant!.plan) && studioKeys.some((k) => updates[k] !== undefined)) {
       res.status(403).json({
-        error: 'Storefront Studio is included on Enterprise Plus. Upgrade to customise your storefront theme.',
+        error: 'Storefront Studio templates are retired. Enterprise Plus stores use a hand-built site connected by Super Admin.',
         upgradeRequired: true,
         plan: normalizePlanId(req.tenant!.plan),
       })
@@ -501,7 +501,7 @@ router.post('/studio-publish', ...ownerOfTenant, async (req: Request, res: Respo
   try {
     if (!planAllowsStorefrontStudio(req.tenant!.plan)) {
       res.status(403).json({
-        error: 'Storefront Studio publishing is included on Enterprise Plus. Upgrade to customise and publish your theme.',
+        error: 'Storefront Studio publishing is retired. Enterprise Plus stores use a hand-built site connected by Super Admin.',
         upgradeRequired: true,
         plan: normalizePlanId(req.tenant!.plan),
       })
@@ -1062,6 +1062,12 @@ router.get('/studio', ...staffOfTenant, async (req: Request, res: Response) => {
 // POST signed launch URL — store staff/owner; only owners may publish inside the studio
 router.post('/studio-launch', ...staffOfTenant, async (req: Request, res: Response) => {
   try {
+    if (!planAllowsStorefrontStudio(req.tenant!.plan)) {
+      res.status(403).json({
+        error: 'Storefront Studio templates are retired. Enterprise Plus stores use a hand-built site connected by Super Admin.',
+      })
+      return
+    }
     const cfg = studioConfigured()
     if (!cfg) {
       res.status(503).json({

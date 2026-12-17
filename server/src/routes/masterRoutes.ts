@@ -19,7 +19,15 @@ import {
   reqString,
 } from '../lib/validate.js'
 import { CACHE_TTL_MS, cacheGet, cacheSet } from '../lib/ttlCache.js'
-import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, TRIAL_DAYS, normalizePlanId, planPricePerMonth } from '../config/plans.js'
+import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, TRIAL_DAYS, normalizePlanId, planPricePerMonth, planUsesHandBuiltSite } from '../config/plans.js'
+import {
+  isEnterprisePlan,
+  parseEnterpriseSiteUrl,
+  probeEnterpriseSite,
+  retireEnterpriseStudioTemplates,
+} from '../lib/enterpriseSite.js'
+import { cacheDelete } from '../lib/ttlCache.js'
+import { isValidPublicHostname, normalizeHostname } from '../lib/hosts.js'
 import {
   getPlatformPaymentConfig,
   maskSecret,
@@ -178,6 +186,7 @@ router.get('/tenants', async (req: Request, res: Response) => {
     void sendSubscriptionReminders().catch((err) => console.error('[Billing] reminders:', err))
     const masterDb = await connectMasterDatabase()
     const Tenant = getTenantModel(masterDb)
+    await retireEnterpriseStudioTemplates().catch((err) => console.warn('[Enterprise] studio retire:', err))
     const tenants = await Tenant.find().sort({ createdAt: -1 })
     res.json(
       tenants.map((t) => {
@@ -278,6 +287,8 @@ router.post('/tenants', requireAdmin, async (req: Request, res: Response) => {
       customDomain: fieldOpt(b, 'customDomain', 253)?.toLowerCase() || '',
       status: 'active',
       plan,
+      storefrontStudioEnabled: false,
+      enterpriseSiteStatus: planUsesHandBuiltSite(plan) ? 'pending' : undefined,
       storeType: fieldOpt(b, 'storeType', 40) || 'other',
       niche: fieldOpt(b, 'niche', 100) || '',
       categories,
@@ -352,7 +363,7 @@ router.put('/tenants/:id/status', requireAdmin, async (req: Request, res: Respon
   }
 })
 
-// PUT update tenant plan — admin only. Enterprise Plus unlocks Storefront Studio templates.
+// PUT update tenant plan — admin only. Enterprise Plus uses a hand-built site, not Studio templates.
 router.put('/tenants/:id/plan', requireAdmin, async (req: Request, res: Response) => {
   try {
     const plan = normalizePlanId(req.body?.plan)
@@ -378,15 +389,135 @@ router.put('/tenants/:id/plan', requireAdmin, async (req: Request, res: Response
           plan,
           'subscription.plan': plan,
           'subscription.pricePerMonth': pricePerMonth,
-          // Public resolve hides `plan`; Studio nav unlocks via this flag.
-          storefrontStudioEnabled: plan === 'enterprise',
+          storefrontStudioEnabled: false,
+          enterpriseSiteStatus: planUsesHandBuiltSite(plan)
+            ? existing.enterpriseSiteStatus === 'live'
+              ? 'live'
+              : 'pending'
+            : '',
         },
       },
       { new: true },
     )
+    cacheDelete('resolve:')
     res.json(updated)
   } catch (err) {
     serverError(res, 'tenant plan', err, 'Failed to update tenant plan')
+  }
+})
+
+// PUT connect or check an Enterprise hand-built site. Starter / Growth keep the existing domain flow.
+router.put('/tenants/:id/enterprise-site', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const masterDb = await connectMasterDatabase()
+    const Tenant = getTenantModel(masterDb)
+    const tenant = await Tenant.findOne({ id: String(req.params.id) })
+    if (!tenant) {
+      res.status(404).json({ error: 'Tenant not found' })
+      return
+    }
+    if (!isEnterprisePlan(tenant.plan)) {
+      res.status(400).json({ error: 'Hand-built site connection is only for Enterprise Plus stores.' })
+      return
+    }
+    const body = req.body ?? {}
+    const clear = body.clear === true
+    if (clear) {
+      tenant.enterpriseSiteStatus = 'disconnected'
+      tenant.enterpriseSiteUrl = ''
+      tenant.enterpriseSiteLastCheckedAt = new Date().toISOString()
+      tenant.enterpriseSiteLastError = ''
+      tenant.customDomainVerified = false
+      await tenant.save()
+      cacheDelete('resolve:')
+      res.json(tenant)
+      return
+    }
+    let siteUrl = ''
+    try {
+      siteUrl = parseEnterpriseSiteUrl(body.siteUrl || body.enterpriseSiteUrl)
+    } catch (err) {
+      throw new ValidationError(err instanceof Error ? err.message : 'Invalid site URL.')
+    }
+    const domain = normalizeHostname(String(body.domain || body.customDomain || new URL(siteUrl).hostname))
+    if (!isValidPublicHostname(domain)) throw new ValidationError('Enter a public domain like www.yourbrand.in.')
+    const clash = await Tenant.findOne({
+      id: { $ne: tenant.id },
+      customDomain: { $in: [domain, `www.${domain}`] },
+    })
+    if (clash) {
+      res.status(409).json({ error: 'That domain is already connected to another store.' })
+      return
+    }
+    tenant.enterpriseSiteUrl = siteUrl
+    tenant.customDomain = domain
+    tenant.enterpriseSiteStatus = 'building'
+    tenant.enterpriseSiteLastError = ''
+    const probe = await probeEnterpriseSite(siteUrl)
+    const checkedAt = new Date().toISOString()
+    tenant.enterpriseSiteLastCheckedAt = checkedAt
+    if (probe.ok) {
+      tenant.enterpriseSiteStatus = 'live'
+      tenant.enterpriseSiteConnectedAt = tenant.enterpriseSiteConnectedAt || checkedAt
+      tenant.customDomainVerified = true
+      tenant.customDomainVerifiedAt = checkedAt
+      tenant.enterpriseSiteLastError = ''
+    } else {
+      tenant.enterpriseSiteStatus = 'building'
+      tenant.customDomainVerified = false
+      tenant.enterpriseSiteLastError = probe.error || 'Site check failed.'
+    }
+    await tenant.save()
+    cacheDelete('resolve:')
+    res.json(tenant)
+  } catch (err) {
+    serverError(res, 'enterprise site', err, 'Failed to connect enterprise site')
+  }
+})
+
+// POST create an application from Super Admin so the queue can provision from this dashboard.
+router.post('/applications', requireAdmin, async (req: Request, res: Response) => {
+  try {
+    const b = req.body ?? {}
+    const brandName = fieldReq(b, 'brandName', 100)
+    const ownerEmail = fieldReq(b, 'ownerEmail', 254).toLowerCase()
+    if (!EMAIL_PATTERN.test(ownerEmail)) throw new ValidationError('ownerEmail is not a valid email address.')
+    const requestedSubdomain = fieldReq(b, 'requestedSubdomain', 30).toLowerCase()
+    if (!SLUG_PATTERN.test(requestedSubdomain)) {
+      throw new ValidationError('Store address must be 3-30 lower-case letters, digits or hyphens.')
+    }
+    if (RESERVED_SLUGS.has(requestedSubdomain)) throw new ValidationError(`"${requestedSubdomain}" is reserved by the platform.`)
+    const plan = normalizePlanId(b.plan)
+    const masterDb = await connectMasterDatabase()
+    const Application = getApplicationModel(masterDb)
+    const Tenant = getTenantModel(masterDb)
+    if (await Tenant.exists({ slug: requestedSubdomain })) {
+      res.status(409).json({ error: `The store address "${requestedSubdomain}" is already in use.` })
+      return
+    }
+    if (await Application.exists({ requestedSubdomain, status: { $in: ['pending', 'needs_info', 'approved'] } })) {
+      res.status(409).json({ error: `An application already uses "${requestedSubdomain}".` })
+      return
+    }
+    const created = await Application.create({
+      id: `app_admin_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      channel: 'admin',
+      brandName,
+      ownerName: fieldOpt(b, 'ownerName', 100) || ownerEmail.split('@')[0],
+      ownerEmail,
+      ownerPhone: fieldOpt(b, 'ownerPhone', 20) || '',
+      category: fieldOpt(b, 'category', 100) || fieldOpt(b, 'niche', 100) || '',
+      storeType: fieldOpt(b, 'storeType', 40) || '',
+      description: fieldOpt(b, 'description', 2000) || '',
+      requestedSubdomain,
+      status: 'pending',
+      submittedAt: new Date().toISOString(),
+      requestedPlan: { id: plan, name: PLAN_CATALOG[plan].label, cycle: 'monthly' },
+      slugCheck: { available: true },
+    })
+    res.status(201).json(created)
+  } catch (err) {
+    serverError(res, 'create application', err, 'Failed to create application')
   }
 })
 
@@ -482,6 +613,8 @@ router.put('/applications/:id/status', requireAdmin, async (req: Request, res: R
         ownerPhone: updated.ownerPhone,
         status: 'active',
         plan,
+        storefrontStudioEnabled: false,
+        enterpriseSiteStatus: planUsesHandBuiltSite(plan) ? 'pending' : undefined,
         subscription: {
           plan,
           cycle: updated.requestedPlan?.cycle === 'yearly' ? 'yearly' : 'monthly',
