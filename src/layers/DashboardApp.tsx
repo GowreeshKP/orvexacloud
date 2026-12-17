@@ -3087,7 +3087,6 @@ Owner: ${tenant.ownerName}
                 : 'border-transparent text-black/40 hover:text-black'
             }`}
           >
-            <span>🛡️</span>
             <span>Security Audit Trail</span>
           </button>
         </div>
