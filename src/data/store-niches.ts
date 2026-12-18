@@ -567,16 +567,20 @@ export const EDITABLE_COPY_FIELDS: EditableCopyField[] = [
 export const HOME_SECTIONS: { id: HomeSectionId; label: string; desc: string }[] = [
   { id: 'trustBar', label: 'Trust ticker', desc: 'Scrolling strip of promises under the hero' },
   { id: 'bestsellers', label: 'Bestsellers', desc: 'Horizontal row of your products' },
-  { id: 'categories', label: 'Shop by category', desc: 'Large category cards' },
-  { id: 'featured', label: 'Featured highlights', desc: 'Four numbered product spotlights' },
-  { id: 'triptych', label: 'Spotlight banners', desc: 'Three full-width product banners' },
+  { id: 'categories', label: 'Shop by category', desc: 'Flip cards with short descriptions' },
+  { id: 'featured', label: 'Featured highlights', desc: 'Product highlight cards' },
+  { id: 'triptych', label: 'Spotlight banners', desc: 'Retired — removed to avoid repeating products' },
   { id: 'mission', label: 'Brand story', desc: 'Big headline with your story' },
 ]
 
 export function getHomeSections(tenant: TenantConfig | null | undefined): { id: HomeSectionId; visible: boolean }[] {
   const saved = (tenant?.theme?.homeSections || []).filter((s) => HOME_SECTIONS.some((h) => h.id === s.id))
-  const missing = HOME_SECTIONS.filter((h) => !saved.some((s) => s.id === h.id)).map((h) => ({ id: h.id, visible: true }))
-  return [...saved, ...missing]
+  const missing = HOME_SECTIONS.filter((h) => !saved.some((s) => s.id === h.id)).map((h) => ({
+    id: h.id,
+    // Explore-range / triptych duplicated Featured products — off by default.
+    visible: h.id !== 'triptych',
+  }))
+  return [...saved, ...missing].map((s) => (s.id === 'triptych' ? { ...s, visible: false } : s))
 }
 
 export const PDP_OPTIONS: { id: PdpOptionId; label: string; desc: string }[] = [

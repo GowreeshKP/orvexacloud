@@ -399,6 +399,44 @@ body {
   display: none;
 }
 
+/* Starter / Growth — Shop by category flip cards */
+.sf-cat-flip {
+  perspective: 1100px;
+}
+.sf-cat-flip-inner {
+  position: relative;
+  width: 100%;
+  height: 340px;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sf-cat-flip:hover .sf-cat-flip-inner,
+.sf-cat-flip:focus-visible .sf-cat-flip-inner {
+  transform: rotateY(180deg);
+}
+.sf-cat-flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 10px;
+}
+.sf-cat-flip-back {
+  transform: rotateY(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sf-cat-flip-inner {
+    transition: none;
+  }
+  .sf-cat-flip:hover .sf-cat-flip-inner,
+  .sf-cat-flip:focus-visible .sf-cat-flip-inner {
+    transform: none;
+  }
+  .sf-cat-flip-back {
+    display: none;
+  }
+}
+
 /* Premium custom scrollbar for dashboard */
 .scroll-styled {
   scrollbar-width: thin;

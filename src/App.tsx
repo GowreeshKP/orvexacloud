@@ -1520,7 +1520,7 @@ function BestsellersSection({
   )
 }
 
-// 8. Shop By Category Dark Carousel Section
+// 8. Shop By Category — Amazon-style flip cards with short descriptions
 function ShopByCategorySection({
   tenant,
   products,
@@ -1530,50 +1530,64 @@ function ShopByCategorySection({
   products: Product[]
   onSelectCategory: (cat: string) => void
 }) {
+  const copy = getStorefrontCopy(tenant)
+  const primary = tenant?.theme?.primaryColor || '#1f2937'
+  const accent = tenant?.theme?.accentColor || '#6b7280'
+
   const scrollLeft = () => {
     const el = document.getElementById('category-scroll-container')
-    if (el) el.scrollBy({ left: -520, behavior: 'smooth' })
+    if (el) el.scrollBy({ left: -280, behavior: 'smooth' })
   }
 
   const scrollRight = () => {
     const el = document.getElementById('category-scroll-container')
-    if (el) el.scrollBy({ left: 520, behavior: 'smooth' })
+    if (el) el.scrollBy({ left: 280, behavior: 'smooth' })
   }
 
   const categories = useMemo(
     () =>
-      getStoreCategories(tenant, products).map((c) => ({
-        name: `${c.name.toUpperCase()} →`,
-        category: c.slug,
-        img: c.image,
-      })),
-    [tenant, products]
+      getStoreCategories(tenant, products).map((c) => {
+        const count = products.filter((p) => p.category === c.slug).length
+        const sample = products.find((p) => p.category === c.slug)
+        const blurb =
+          sample?.fabricDesc ||
+          sample?.desc ||
+          `Browse ${count || 'our'} ${c.name.toLowerCase()} pick${count === 1 ? '' : 's'} from ${tenant?.brandName || 'the store'}.`
+        return {
+          name: c.name,
+          category: c.slug,
+          img: c.image,
+          count,
+          blurb: blurb.slice(0, 110),
+        }
+      }),
+    [tenant, products],
   )
 
   if (categories.length === 0) return null
 
   return (
-    <section className="py-24 md:py-32 bg-[#141414] text-white border-t border-white/10 select-none">
-      <div className="max-w-screen-2xl mx-auto px-6 mb-10 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm md:text-base font-bold tracking-[0.25em] uppercase text-white/90">
-            {getStorefrontCopy(tenant).categoriesTitle}
+    <section className="py-16 md:py-20 border-t border-black/8 select-none" style={{ background: 'linear-gradient(180deg, #f7f8fa 0%, #ffffff 55%, #f3f4f6 100%)' }}>
+      <div className="max-w-screen-2xl mx-auto px-6 mb-8 flex items-end justify-between gap-4">
+        <div>
+          <p className="text-[10px] font-bold tracking-[0.28em] uppercase text-black/40 mb-2">Browse the range</p>
+          <h2 className="text-2xl md:text-3xl font-normal text-black tracking-tight" style={{ fontFamily: 'var(--font-display)' }}>
+            {copy.categoriesTitle}
           </h2>
-          <span className="text-sm text-white/50">↘</span>
         </div>
-
-        {/* Arrow Navigation Buttons */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-2 shrink-0">
           <button
+            type="button"
             onClick={scrollLeft}
-            className="w-12 h-12 rounded-full bg-white/10 text-white hover:bg-white hover:text-black flex items-center justify-center text-lg font-bold transition-all active:scale-90 border border-white/10 shadow-lg cursor-pointer"
+            className="w-10 h-10 rounded-full bg-white text-black hover:bg-black hover:text-white flex items-center justify-center text-sm font-bold transition-all active:scale-90 border border-black/10 shadow-sm cursor-pointer"
             aria-label="Scroll left"
           >
             ←
           </button>
           <button
+            type="button"
             onClick={scrollRight}
-            className="w-12 h-12 rounded-full bg-white/10 text-white hover:bg-white hover:text-black flex items-center justify-center text-lg font-bold transition-all active:scale-90 border border-white/10 shadow-lg cursor-pointer"
+            className="w-10 h-10 rounded-full bg-white text-black hover:bg-black hover:text-white flex items-center justify-center text-sm font-bold transition-all active:scale-90 border border-black/10 shadow-sm cursor-pointer"
             aria-label="Scroll right"
           >
             →
@@ -1583,39 +1597,59 @@ function ShopByCategorySection({
 
       <div
         id="category-scroll-container"
-        className="pl-6 md:pl-[max(24px,calc((100vw-1536px)/2+24px))] flex gap-6 md:gap-8 overflow-x-auto scroll-hide pb-4"
+        className="pl-6 md:pl-[max(24px,calc((100vw-1536px)/2+24px))] flex gap-4 md:gap-5 overflow-x-auto scroll-hide pb-2"
       >
-        {categories.map((cat, idx) => (
-          <div
-            key={idx}
+        {categories.map((cat) => (
+          <button
+            key={cat.category}
+            type="button"
             onClick={() => onSelectCategory(cat.category)}
-            className="flex-shrink-0 w-[82vw] sm:w-[420px] md:w-[480px] lg:w-[540px] group cursor-pointer"
+            className="sf-cat-flip flex-shrink-0 w-[200px] sm:w-[220px] md:w-[236px] text-left cursor-pointer bg-transparent border-0 p-0"
+            aria-label={`Shop ${cat.name}`}
           >
-            <div className="relative aspect-[3/4] md:h-[680px] lg:h-[740px] w-full overflow-hidden bg-stone-900 shadow-2xl border border-white/10 mb-4">
-              {cat.img ? (
-                <img
-                  src={cat.img}
-                  alt={cat.name}
-                  className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-700"
-                />
-              ) : (
-                <div
-                  className="w-full h-full flex items-center justify-center p-10 group-hover:scale-105 transition-transform duration-700"
-                  style={{ background: `linear-gradient(160deg, ${tenant?.theme?.primaryColor || '#1f2937'} 0%, #0a0a0a 100%)` }}
-                >
-                  <span
-                    className="text-4xl md:text-5xl text-white/90 uppercase text-center leading-tight"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    {cat.name.replace(' →', '')}
+            <div className="sf-cat-flip-inner">
+              <div className="sf-cat-flip-face sf-cat-flip-front border border-black/8 bg-white overflow-hidden shadow-[0_8px_24px_rgba(15,23,42,0.06)]">
+                <div className="relative aspect-square bg-[#f4f4f5] overflow-hidden">
+                  {cat.img ? (
+                    <img src={cat.img} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <div
+                      className="w-full h-full flex items-center justify-center px-4"
+                      style={{ background: `linear-gradient(145deg, ${primary} 0%, ${accent} 100%)` }}
+                    >
+                      <span className="text-white/95 text-lg text-center leading-snug" style={{ fontFamily: 'var(--font-display)' }}>
+                        {cat.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="p-3.5">
+                  <p className="text-[11px] font-bold tracking-[0.14em] uppercase text-black/45 mb-1">
+                    {cat.count > 0 ? `${cat.count} item${cat.count === 1 ? '' : 's'}` : 'Collection'}
+                  </p>
+                  <h3 className="text-sm font-semibold text-black leading-snug line-clamp-2 mb-1.5">{cat.name}</h3>
+                  <p className="text-[11px] text-black/55 leading-relaxed line-clamp-2">{cat.blurb}</p>
+                </div>
+              </div>
+              <div
+                className="sf-cat-flip-face sf-cat-flip-back border border-black/10 text-white overflow-hidden shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
+                style={{ background: `linear-gradient(160deg, ${primary} 0%, #111827 55%, ${accent} 120%)` }}
+              >
+                <div className="h-full p-4 flex flex-col justify-between">
+                  <div>
+                    <p className="text-[10px] font-bold tracking-[0.22em] uppercase text-white/55 mb-2">Category</p>
+                    <h3 className="text-lg leading-snug mb-3" style={{ fontFamily: 'var(--font-display)' }}>
+                      {cat.name}
+                    </h3>
+                    <p className="text-xs text-white/80 leading-relaxed">{cat.blurb}</p>
+                  </div>
+                  <span className="inline-flex items-center justify-center w-full py-2.5 text-[10px] font-bold tracking-[0.18em] uppercase bg-white text-black">
+                    Shop this range →
                   </span>
                 </div>
-              )}
+              </div>
             </div>
-            <p className="text-xs md:text-sm font-bold tracking-[0.2em] uppercase text-white group-hover:underline underline-offset-4 font-sans">
-              {cat.name}
-            </p>
-          </div>
+          </button>
         ))}
       </div>
     </section>
@@ -1648,97 +1682,55 @@ function LeggingsFabricMatrix({
   if (fabrics.length === 0) return null
 
   return (
-    <section className="py-20 bg-[#F5F4F1]/75 backdrop-blur-xs relative z-10">
-      <div className="max-w-screen-2xl mx-auto px-6 mb-12">
+    <section className="py-16 md:py-20 relative z-10 border-t border-black/6" style={{ background: '#f8f7f4' }}>
+      <div className="max-w-screen-2xl mx-auto px-6 mb-10">
         <p className="text-xs font-bold tracking-[0.25em] uppercase text-black/40 mb-2">{copy.featuredEyebrow}</p>
-        <h2 className="text-4xl md:text-5xl font-normal text-black" style={{ fontFamily: 'var(--font-display)' }}>
+        <h2 className="text-3xl md:text-4xl font-normal text-black" style={{ fontFamily: 'var(--font-display)' }}>
           {copy.featuredTitle}
         </h2>
       </div>
 
-      <div className="max-w-screen-2xl mx-auto px-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      <div className="max-w-screen-2xl mx-auto px-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {fabrics.map((f) => (
-          <div
+          <button
             key={f.num}
+            type="button"
             onClick={() => onSelectProduct(f.id)}
-            className="group cursor-pointer relative bg-stone-900 overflow-hidden aspect-[3/4] shadow-lg"
+            className="group cursor-pointer text-left bg-white border border-black/8 overflow-hidden shadow-[0_10px_28px_rgba(15,23,42,0.06)] hover:shadow-[0_16px_36px_rgba(15,23,42,0.1)] transition-shadow duration-300 p-0"
           >
-            <img
-              src={f.img}
-              alt={f.title}
-              className="w-full h-full object-cover opacity-75 group-hover:scale-105 transition-transform duration-700"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
-            <div className="absolute inset-0 p-6 flex flex-col justify-between text-white">
-              <div className="flex items-center justify-between">
-                <span className="text-3xl font-serif text-white/50">{f.num}</span>
-                {f.sculpt && (
-                  <span className="text-[9px] font-mono tracking-widest bg-white/20 backdrop-blur-md text-white px-2 py-0.5">
+            <div className="relative aspect-[4/5] bg-stone-100 overflow-hidden">
+              <img
+                src={f.img}
+                alt={f.title}
+                className="w-full h-full object-cover opacity-90 group-hover:scale-[1.04] transition-transform duration-700"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+              <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
+                <span className="text-2xl text-white/70" style={{ fontFamily: 'var(--font-display)' }}>{f.num}</span>
+                {f.sculpt ? (
+                  <span className="text-[9px] font-mono tracking-widest bg-white/90 text-black px-2 py-0.5">
                     {f.sculpt}
                   </span>
-                )}
-              </div>
-              <div>
-                <h3 className="text-2xl font-serif leading-tight mb-1">{f.title}</h3>
-                <p className="text-xs text-white/70 leading-relaxed mb-4">{f.desc}</p>
-                <span className="text-xs font-bold tracking-widest uppercase underline underline-offset-4 group-hover:text-white">
-                  {copy.featuredCta}
-                </span>
+                ) : null}
               </div>
             </div>
-          </div>
+            <div className="p-4">
+              <h3 className="text-lg leading-snug mb-1.5 text-black line-clamp-2" style={{ fontFamily: 'var(--font-display)' }}>
+                {f.title}
+              </h3>
+              <p className="text-xs text-black/55 leading-relaxed line-clamp-3 mb-3 min-h-[2.7rem]">{f.desc}</p>
+              <span className="text-[10px] font-bold tracking-[0.16em] uppercase text-black underline underline-offset-4">
+                {copy.featuredCta}
+              </span>
+            </div>
+          </button>
         ))}
       </div>
     </section>
   )
 }
 
-// 10. Triptych Category Banner
-function ActivityTriptych({
-  tenant,
-  products,
-  onSelectProduct,
-}: {
-  tenant?: TenantConfig
-  products: Product[]
-  onSelectProduct: (id: number) => void
-}) {
-  const copy = getStorefrontCopy(tenant)
-  const activities = useMemo(() => {
-    return products.slice(0, 3).map((p) => ({
-      title: p.name.toUpperCase(),
-      img: p.imgMain,
-      id: p.id,
-    }))
-  }, [products])
-
-  if (activities.length === 0) return null
-
-  return (
-    <section className="grid grid-cols-1 md:grid-cols-3 h-[65vh] min-h-[480px]">
-      {activities.map((a) => (
-        <div
-          key={a.id}
-          onClick={() => onSelectProduct(a.id)}
-          className="relative overflow-hidden group cursor-pointer bg-stone-900"
-        >
-          <img
-            src={a.img}
-            alt={a.title}
-            className="w-full h-full object-cover opacity-80 group-hover:scale-105 transition-transform duration-700"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-          <div className="absolute bottom-8 left-8 text-white max-w-xs">
-            <p className="text-xs tracking-[0.2em] font-semibold uppercase text-white/60 mb-2">{copy.triptychEyebrow}</p>
-            <h3 className="text-3xl md:text-4xl font-serif uppercase tracking-tight line-clamp-2">{a.title}</h3>
-          </div>
-        </div>
-      ))}
-    </section>
-  )
-}
-
-// 11. Mission Block
+// 10. Mission Block (About / brand story)
 function MissionBlock({
   tenant,
   onShopClick,
@@ -1749,22 +1741,37 @@ function MissionBlock({
   const brandName = tenant?.brandName || 'The Lunar Clothing'
   const copy = getStorefrontCopy(tenant)
   const bgImg = tenant?.theme?.heroImage || ''
+  const primary = tenant?.theme?.primaryColor || '#1f2937'
+  const accent = tenant?.theme?.accentColor || '#6b7280'
+  const wash = tenant?.theme?.backgroundColor || '#FAFAF8'
 
   return (
-    <section className="relative py-36 md:py-48 bg-stone-950 text-center text-white overflow-hidden select-none border-t border-white/10">
+    <section className="relative py-32 md:py-44 text-center text-white overflow-hidden select-none border-t border-white/10">
+      {/* About section background gradients only */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background: `
+            radial-gradient(120% 80% at 12% 18%, ${accent}66 0%, transparent 52%),
+            radial-gradient(90% 70% at 88% 12%, ${primary}73 0%, transparent 48%),
+            linear-gradient(165deg, ${primary} 0%, #0b1220 42%, ${accent} 100%)
+          `,
+        }}
+      />
+      <div
+        className="absolute inset-0 opacity-35 mix-blend-soft-light"
+        style={{
+          background: `linear-gradient(115deg, ${wash}33 0%, transparent 40%, ${accent}40 72%, transparent 100%)`,
+        }}
+      />
       {bgImg ? (
         <img
           src={bgImg}
           alt={`${brandName} Philosophy`}
-          className="absolute inset-0 w-full h-full object-cover opacity-25 object-center"
+          className="absolute inset-0 w-full h-full object-cover opacity-20 object-center"
         />
-      ) : (
-        <div
-          className="absolute inset-0 opacity-40"
-          style={{ background: `linear-gradient(180deg, ${tenant?.theme?.primaryColor || '#1f2937'} 0%, transparent 100%)` }}
-        />
-      )}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-black/30" />
+      ) : null}
+      <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-black/55" />
 
       <div className="relative z-10 max-w-3xl mx-auto px-6">
         <p className="text-[11px] font-bold tracking-[0.3em] uppercase text-white/70 mb-4 font-mono">
@@ -1784,6 +1791,7 @@ function MissionBlock({
 
         <div className="flex items-center justify-center">
           <button
+            type="button"
             onClick={onShopClick}
             className="bg-white text-black font-bold text-xs tracking-[0.2em] uppercase px-8 py-3.5 hover:bg-black hover:text-white border border-white transition-all shadow-2xl active:scale-95 cursor-pointer"
           >
@@ -5524,7 +5532,8 @@ function TenantStorefront({ tenant }: { tenant: TenantConfig }) {
       case 'featured':
         return <LeggingsFabricMatrix tenant={activeTenant} products={tenantProducts} onSelectProduct={handleSelectProduct} />
       case 'triptych':
-        return <ActivityTriptych tenant={activeTenant} products={tenantProducts} onSelectProduct={handleSelectProduct} />
+        // Explore-range banners repeated the same products under Featured — removed for Starter/Growth.
+        return null
       case 'mission':
         return <MissionBlock tenant={activeTenant} onShopClick={() => handleNavigate('catalog', 'all')} />
     }
