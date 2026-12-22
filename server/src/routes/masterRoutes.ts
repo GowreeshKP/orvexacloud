@@ -3,6 +3,7 @@ import { connectMasterDatabase, getTenantConnection } from '../config/db.js'
 import { TENANT_STATUSES, getTenantModel, tenantAllowsSignIn } from '../models/master/Tenant.js'
 import { getRefreshTokenModel } from '../models/master/RefreshToken.js'
 import { getApplicationModel } from '../models/master/Application.js'
+import { getAdminUserModel } from '../models/master/AdminUser.js'
 import { getAuditLogModel } from '../models/master/AuditLog.js'
 import { getTenantOrderModel } from '../models/tenant/Order.js'
 import { provisionTenantFolders } from '../services/tenantProvisioner.js'
@@ -848,6 +849,92 @@ async function sendApplicationDecision(
   }
   return false
 }
+
+// Super Admin may keep the original login plus one additional login,
+// so one more device can sign in with its own Super Admin credentials.
+const MAX_SUPER_ADMIN_LOGINS = 2
+
+function publicAdminLogin(admin: { id: string; name: string; email: string; role: string; lastLogin?: string; createdAt?: Date }) {
+  return {
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    role: admin.role,
+    lastLogin: admin.lastLogin || '',
+    createdAt: admin.createdAt ? new Date(admin.createdAt).toISOString() : '',
+  }
+}
+
+// GET /api/admin/admin-users — Super Admin logins that can access the admin portal.
+router.get('/admin-users', async (_req: Request, res: Response) => {
+  try {
+    const masterDb = await connectMasterDatabase()
+    const admins = await getAdminUserModel(masterDb).find({ role: 'super_admin' }).sort({ createdAt: 1 })
+    res.json({
+      maxLogins: MAX_SUPER_ADMIN_LOGINS,
+      canAdd: admins.length < MAX_SUPER_ADMIN_LOGINS,
+      logins: admins.map(publicAdminLogin),
+    })
+  } catch (err) {
+    serverError(res, 'list admin logins', err, 'Failed to load Super Admin logins')
+  }
+})
+
+// POST /api/admin/admin-users — add one more Super Admin login.
+// Body: { name, email, password } (password ≥ 12 chars)
+router.post('/admin-users', async (req: Request, res: Response) => {
+  try {
+    const b = isPlainObject(req.body) ? req.body : {}
+    const name = fieldOpt(b, 'name', 100) || 'Super Admin'
+    const email = (fieldOpt(b, 'email', 254) || '').toLowerCase()
+    const password = typeof b.password === 'string' ? b.password : ''
+    if (!EMAIL_PATTERN.test(email)) throw new ValidationError('Enter a valid email address for the new login.')
+    if (password.length < 12 || password.length > 200) {
+      throw new ValidationError('Password must be between 12 and 200 characters.')
+    }
+
+    const masterDb = await connectMasterDatabase()
+    const AdminUser = getAdminUserModel(masterDb)
+    const existingCount = await AdminUser.countDocuments({ role: 'super_admin' })
+    if (existingCount >= MAX_SUPER_ADMIN_LOGINS) {
+      res.status(409).json({ error: 'One additional Super Admin login is already in use. The limit is two logins.' })
+      return
+    }
+    if (await AdminUser.exists({ email })) {
+      res.status(409).json({ error: 'That email is already used by a Super Admin login.' })
+      return
+    }
+
+    const created = await new AdminUser({
+      id: `admin_${crypto.randomBytes(6).toString('hex')}`,
+      name,
+      email,
+      passwordHash: await bcrypt.hash(password, 12),
+      role: 'super_admin',
+    }).save()
+
+    await getAuditLogModel(masterDb).create({
+      id: `log_${crypto.randomUUID()}`,
+      actorId: req.authUser?.userId || 'admin',
+      actorName: req.authUser?.email || 'Super Admin',
+      actorRole: 'super_admin',
+      action: 'SUPER_ADMIN_LOGIN_ADDED',
+      category: 'security',
+      severity: 'security',
+      details: `Added Super Admin login ${email} so one more device can sign in.`,
+      ipAddress: req.ip || '',
+      userAgent: req.get('user-agent') || '',
+    }).catch((err) => console.warn('[Admin] audit login add:', err))
+
+    res.status(201).json({
+      success: true,
+      login: publicAdminLogin(created),
+      maxLogins: MAX_SUPER_ADMIN_LOGINS,
+    })
+  } catch (err) {
+    serverError(res, 'add admin login', err, 'Failed to add Super Admin login')
+  }
+})
 
 // ─────────────────────────────────────────────────────────
 // GET /api/admin/tenants/:slug/staff

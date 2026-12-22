@@ -13,6 +13,7 @@ import StoreCredentialsModal from '@/components/auth/StoreCredentialsModal'
 import PortalView from '@/components/platform/PortalView'
 import ProvisionStoreModal from '@/components/platform/ProvisionStoreModal'
 import PlatformAuditLogs from '@/components/platform/PlatformAuditLogs'
+import AdminLogins from '@/components/platform/AdminLogins'
 import type { TenantConfig } from '@/types/tenant'
 import { PLAN_CATALOG, PLAN_IDS, formatPlanPrice, normalizePlanId, storeAddress } from '@/data/plans'
 import { sellerPortalUrl, storefrontUrl } from '@/lib/store-urls'
@@ -39,13 +40,14 @@ const NAV_GROUPS = [
     label: 'Security',
     items: [
       { id: 'audit' as const, label: 'Audit trail', Icon: Shield, appBadge: false, leadsBadge: false },
+      { id: 'logins' as const, label: 'Admin logins', Icon: Users, appBadge: false, leadsBadge: false },
     ],
   },
 ] as const
 
-type AdminView = 'dashboard' | 'applications' | 'leads' | 'stores' | 'billing' | 'domains' | 'audit'
+type AdminView = 'dashboard' | 'applications' | 'leads' | 'stores' | 'billing' | 'domains' | 'audit' | 'logins'
 
-const ADMIN_VIEWS: AdminView[] = ['dashboard', 'applications', 'leads', 'stores', 'billing', 'domains', 'audit']
+const ADMIN_VIEWS: AdminView[] = ['dashboard', 'applications', 'leads', 'stores', 'billing', 'domains', 'audit', 'logins']
 
 function parseAdminView(raw: string | null | undefined): AdminView | null {
   const id = String(raw || '').replace(/^#/, '').trim().toLowerCase()
@@ -361,6 +363,7 @@ function AdminPortal({
               {activeView === 'billing' && <BillingManager />}
               {activeView === 'domains' && <DomainManager />}
               {activeView === 'audit' && <PlatformAuditLogs />}
+              {activeView === 'logins' && <AdminLogins />}
             </PortalView>
           </div>
         </main>
