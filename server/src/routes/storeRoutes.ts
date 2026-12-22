@@ -9,7 +9,7 @@ import { getAuditLogModel } from '../models/master/AuditLog.js'
 import { CACHE_TTL_MS, cacheDelete, cacheGet, cacheSet } from '../lib/ttlCache.js'
 import { collectDataImages, mediaHash, parseDataUrl, rewriteDataImages } from '../lib/media.js'
 import type { IOrderItem } from '../models/tenant/Order.js'
-import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, normalizePlanId, planAllowsStorefrontStudio } from '../config/plans.js'
+import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, normalizePlanId, planAllowsStorefrontStudio, planUsesHandBuiltSite } from '../config/plans.js'
 import {
   createRazorpayOrder,
   createRazorpayOrderWithKeys,
@@ -725,6 +725,173 @@ function newOrderId(): string {
   const day = new Date().toISOString().slice(2, 10).replace(/-/g, '')
   return `ORD-${day}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
 }
+
+/**
+ * POST /orders/handbuilt — paid checkout from a connected Enterprise hand-built site.
+ * The payment signature is checked by that site, and the order contents are read
+ * back from the site's payment record, so the browser cannot change items or totals.
+ */
+router.post('/orders/handbuilt', checkoutLimiter, async (req: Request, res: Response) => {
+  try {
+    const tenant = req.tenant!
+    if (!planUsesHandBuiltSite(tenant.plan) || tenant.enterpriseSiteStatus !== 'live' || !tenant.enterpriseSiteUrl) {
+      res.status(404).json({ error: 'This store does not accept hand-built site orders.' })
+      return
+    }
+    if (tenant.status === 'read_only') {
+      res.status(403).json({ error: 'This store is not taking new orders right now.', readOnly: true })
+      return
+    }
+
+    const body = isPlainObject(req.body) ? req.body : {}
+    const orderId = optString(body.razorpay_order_id, 'razorpay_order_id', 80) || ''
+    const paymentId = optString(body.razorpay_payment_id, 'razorpay_payment_id', 80) || ''
+    const signature = optString(body.razorpay_signature, 'razorpay_signature', 200) || ''
+    if (!/^order_[A-Za-z0-9]+$/.test(orderId) || !/^pay_[A-Za-z0-9]+$/.test(paymentId) || !/^[0-9a-f]{64}$/.test(signature)) {
+      res.status(400).json({ error: 'Payment confirmation is required.' })
+      return
+    }
+
+    let siteOrigin = ''
+    try {
+      const site = new URL(tenant.enterpriseSiteUrl)
+      if (site.protocol !== 'https:') throw new Error('https required')
+      siteOrigin = site.origin
+    } catch {
+      res.status(409).json({ error: 'The hand-built site URL is not valid.' })
+      return
+    }
+
+    const Order = req.tenantDb!.Order
+    const existing = await Order.findOne({ 'timeline.desc': { $regex: escapeRegex(paymentId) } }).lean()
+    if (existing) {
+      res.json({ success: true, duplicate: true, order: existing })
+      return
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10000)
+    let details: any
+    try {
+      const response = await fetch(`${siteOrigin}/api/order-details`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          razorpay_order_id: orderId,
+          razorpay_payment_id: paymentId,
+          razorpay_signature: signature,
+        }),
+        signal: controller.signal,
+      })
+      details = await response.json().catch(() => ({}))
+      if (!response.ok || !details?.verified || !details?.order) {
+        res.status(400).json({ error: 'The hand-built site could not confirm this payment.' })
+        return
+      }
+    } catch {
+      res.status(502).json({ error: 'Could not reach the hand-built site to confirm this payment.' })
+      return
+    } finally {
+      clearTimeout(timer)
+    }
+
+    const paid = details.order
+    const customer = isPlainObject(paid.customer) ? paid.customer : {}
+    const text = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max)
+    const phoneDigits = normalizePhone(text(customer.phone, 20))
+    const email = text(customer.email, 254).toLowerCase()
+    const addressParts = [text(customer.address, 400), text(customer.district, 100)].filter(Boolean)
+    const shippingAddress = {
+      name: text(customer.name, 100) || 'Customer',
+      phone: phoneDigits.length === 10 ? phoneDigits : text(customer.phone, 20) || 'Not provided',
+      address: addressParts.join(', ').slice(0, 500) || 'Not provided',
+      city: text(customer.town, 100) || text(customer.district, 100) || 'Not provided',
+      state: text(customer.state, 100) || 'Not provided',
+      pincode: /^\d{6}$/.test(text(customer.pin, 10)) ? text(customer.pin, 10) : '000000',
+    }
+
+    const rawItems = Array.isArray(paid.items) ? paid.items.slice(0, 50) : []
+    const items: IOrderItem[] = rawItems
+      .filter((item: unknown) => isPlainObject(item))
+      .map((item: Record<string, unknown>) => ({
+        name: text(item.name, 200) || 'Item',
+        price: Math.max(0, Number(item.price) || 0),
+        quantity: Math.min(99, Math.max(1, Math.floor(Number(item.quantity) || 1))),
+        size: text(item.size, 30),
+        image: '',
+      }))
+    if (items.length === 0) {
+      res.status(400).json({ error: 'The paid order has no items.' })
+      return
+    }
+
+    const subtotal = Number.isFinite(Number(paid.subtotal)) && Number(paid.subtotal) > 0
+      ? Number(paid.subtotal)
+      : items.reduce((sum, item) => sum + item.price * item.quantity, 0)
+    const shipping = Math.max(0, Number(paid.delivery) || 0)
+    const total = Number.isFinite(Number(paid.amount)) && Number(paid.amount) > 0 ? Number(paid.amount) : subtotal + shipping
+    const receipt = text(paid.receipt, 40)
+    const id = receipt && /^[A-Za-z0-9-]+$/.test(receipt) ? receipt : `QLB-${paymentId}`
+
+    const again = await Order.findOne({ $or: [{ id }, { 'timeline.desc': { $regex: escapeRegex(paymentId) } }] }).lean()
+    if (again) {
+      res.json({ success: true, duplicate: true, order: again })
+      return
+    }
+
+    const now = new Date()
+    const eta = new Date(now.getTime() + 5 * 24 * 60 * 60 * 1000)
+    let order
+    try {
+      order = await new Order({
+        id,
+        date: now.toISOString(),
+        status: 'Processing',
+        courier: '',
+        awb: '',
+        estimatedDelivery: eta.toISOString().slice(0, 10),
+        subtotal,
+        discount: 0,
+        discountCode: '',
+        shipping,
+        total,
+        paymentMethod: 'Razorpay',
+        customerEmail: email && EMAIL_PATTERN.test(email) ? email : '',
+        shippingAddress,
+        items,
+        timeline: [
+          {
+            title: 'Order Placed',
+            time: now.toISOString(),
+            desc: `Payment received on the hand-built site. Payment reference: ${paymentId}.`,
+            completed: true,
+          },
+        ],
+      }).save()
+    } catch (err: any) {
+      if (err?.code === 11000) {
+        const saved = await Order.findOne({ id }).lean()
+        res.json({ success: true, duplicate: true, order: saved })
+        return
+      }
+      throw err
+    }
+
+    res.status(201).json({ success: true, order })
+    req.tenantDb!.StoreEvent.create({ type: 'order_placed', path: '/checkout', sessionId: '' }).catch(() => undefined)
+    const emailKey = (email && EMAIL_PATTERN.test(email) ? email : `${phoneDigits || paymentId}@orders.local`).toLowerCase()
+    req.tenantDb!.Customer.findOneAndUpdate(
+      { email: emailKey },
+      {
+        $set: { name: shippingAddress.name, email: emailKey, phone: phoneDigits.length === 10 ? phoneDigits : '' },
+        $inc: { orderCount: 1, totalSpent: order.total },
+      },
+      { upsert: true },
+    ).catch(() => undefined)
+  } catch (err) {
+    sendError(res, err, 'Failed to save hand-built site order', 'handbuilt order')
+  }
+})
 
 /**
  * POST place order — public (customers check out on the storefront).
