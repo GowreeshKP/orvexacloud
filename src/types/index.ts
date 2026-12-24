@@ -25,6 +25,9 @@ export interface Product {
   desc: string
   details: string[]
   fitInfo: string
+  siteSlug?: string
+  siteKind?: 'product' | 'bundle' | ''
+  bundleItems?: string[]
 }
 
 export interface CartItem {

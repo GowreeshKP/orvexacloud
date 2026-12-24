@@ -24,6 +24,11 @@ export interface IProduct extends Document {
   fitInfo: string
   stockCount?: number
   isFeatured?: boolean
+  /** Hand-built site product or bundle slug, for example black-pepper or bundle:everyday-kitchen. */
+  siteSlug?: string
+  siteKind?: 'product' | 'bundle'
+  /** Spice slugs included in a hand-built bundle. */
+  bundleItems?: string[]
 }
 
 export const ProductSchema = new Schema<IProduct>(
@@ -55,6 +60,9 @@ export const ProductSchema = new Schema<IProduct>(
     fitInfo: { type: String, default: '' },
     stockCount: { type: Number, default: 0, min: 0 },
     isFeatured: { type: Boolean, default: false },
+    siteSlug: { type: String, default: '', index: true },
+    siteKind: { type: String, enum: ['product', 'bundle', ''], default: '' },
+    bundleItems: { type: [String], default: [] },
   },
   { timestamps: true }
 )

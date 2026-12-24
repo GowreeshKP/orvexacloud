@@ -11,6 +11,14 @@ import { collectDataImages, mediaHash, parseDataUrl, rewriteDataImages } from '.
 import type { IOrderItem } from '../models/tenant/Order.js'
 import { PLAN_CATALOG, PLATFORM_ROOT_DOMAIN, normalizePlanId, planAllowsStorefrontStudio, planUsesHandBuiltSite } from '../config/plans.js'
 import {
+  attachHandbuiltProductIds,
+  decrementHandbuiltStock,
+  handbuiltStockPayload,
+  isLiveHandbuiltTenant,
+  restoreHandbuiltStock,
+  syncHandbuiltCatalog,
+} from '../services/handbuiltCatalog.js'
+import {
   createRazorpayOrder,
   createRazorpayOrderWithKeys,
   getPlatformPaymentConfig,
@@ -122,6 +130,9 @@ router.get('/products', async (req: Request, res: Response) => {
         return
       }
     }
+    if (isLiveHandbuiltTenant(req.tenant!)) {
+      await syncHandbuiltCatalog(req.tenant!, req.tenantDb!.Product)
+    }
     const [products, total] = await Promise.all([
       req.tenantDb!.Product.find(filter).sort(sort).skip(skip).limit(limit).lean(),
       req.tenantDb!.Product.countDocuments(filter),
@@ -142,6 +153,21 @@ function parseProductId(raw: unknown): number {
   if (!Number.isInteger(id) || id < 1) throw new ValidationError('Invalid product id.')
   return id
 }
+
+// GET live stock for a connected hand-built site. Public, and limited to site slugs.
+router.get('/handbuilt-stock', async (req: Request, res: Response) => {
+  try {
+    if (!isLiveHandbuiltTenant(req.tenant!)) {
+      res.status(404).json({ error: 'This store does not publish hand-built site stock.' })
+      return
+    }
+    await syncHandbuiltCatalog(req.tenant!, req.tenantDb!.Product)
+    res.setHeader('Cache-Control', 'no-store')
+    res.json(await handbuiltStockPayload(req.tenantDb!.Product))
+  } catch (err) {
+    sendError(res, err, 'Failed to load hand-built site stock', 'handbuilt stock')
+  }
+})
 
 // GET single product
 router.get('/products/:id', async (req: Request, res: Response) => {
@@ -206,6 +232,10 @@ function productFields(body: unknown, partial: boolean): Record<string, unknown>
 // POST create new product — store owner only
 router.post('/products', ...ownerOfTenant, async (req: Request, res: Response) => {
   try {
+    if (isLiveHandbuiltTenant(req.tenant!)) {
+      res.status(403).json({ error: 'This store sells the products on its connected site. Update stock here instead of adding a new product.' })
+      return
+    }
     const Product = req.tenantDb!.Product
     const fields = productFields(req.body, false)
     const plan = PLAN_CATALOG[normalizePlanId(req.tenant!.plan)]
@@ -238,6 +268,30 @@ router.post('/products', ...ownerOfTenant, async (req: Request, res: Response) =
 // PUT update product — store owner only
 router.put('/products/:id', ...ownerOfTenant, async (req: Request, res: Response) => {
   try {
+    if (isLiveHandbuiltTenant(req.tenant!)) {
+      const current = await req.tenantDb!.Product.findOne({ id: parseProductId(req.params.id) })
+      if (!current) {
+        res.status(404).json({ error: 'Product not found' })
+        return
+      }
+      if (current.siteKind === 'bundle') {
+        res.status(403).json({ error: 'Bundle stock follows the spices inside it. Update those spice stocks instead.' })
+        return
+      }
+      const stockCount = optNumber(isPlainObject(req.body) ? req.body.stockCount : undefined, 'stockCount', { min: 0, max: 1_000_000, integer: true })
+      if (stockCount === undefined) {
+        res.status(400).json({ error: 'Enter the stock quantity for this site product.' })
+        return
+      }
+      current.stockCount = stockCount
+      await current.save()
+      await syncHandbuiltCatalog(req.tenant!, req.tenantDb!.Product)
+      await handbuiltStockPayload(req.tenantDb!.Product)
+      cacheDelete(`catalog:${req.tenant!.slug}:`)
+      cacheDelete(`media:${req.tenant!.slug}:`)
+      res.json(await req.tenantDb!.Product.findOne({ id: current.id }).lean())
+      return
+    }
     const updated = await req.tenantDb!.Product.findOneAndUpdate(
       { id: parseProductId(req.params.id) },
       { $set: productFields(req.body, true) },
@@ -258,6 +312,10 @@ router.put('/products/:id', ...ownerOfTenant, async (req: Request, res: Response
 // DELETE product — store owner only. Existing orders keep their own snapshot of the item.
 router.delete('/products/:id', ...ownerOfTenant, async (req: Request, res: Response) => {
   try {
+    if (isLiveHandbuiltTenant(req.tenant!)) {
+      res.status(403).json({ error: 'Products on the connected site stay in this catalog. Set stock to 0 to mark one sold out.' })
+      return
+    }
     const deleted = await req.tenantDb!.Product.findOneAndDelete({ id: parseProductId(req.params.id) })
     if (!deleted) {
       res.status(404).json({ error: 'Product not found' })
@@ -811,15 +869,18 @@ router.post('/orders/handbuilt', checkoutLimiter, async (req: Request, res: Resp
     }
 
     const rawItems = Array.isArray(paid.items) ? paid.items.slice(0, 50) : []
-    const items: IOrderItem[] = rawItems
+    await syncHandbuiltCatalog(tenant, req.tenantDb!.Product)
+    const mappedItems = rawItems
       .filter((item: unknown) => isPlainObject(item))
       .map((item: Record<string, unknown>) => ({
+        key: text(item.key, 80),
         name: text(item.name, 200) || 'Item',
         price: Math.max(0, Number(item.price) || 0),
         quantity: Math.min(99, Math.max(1, Math.floor(Number(item.quantity) || 1))),
         size: text(item.size, 30),
         image: '',
       }))
+    const items: IOrderItem[] = await attachHandbuiltProductIds(req.tenantDb!.Product, mappedItems)
     if (items.length === 0) {
       res.status(400).json({ error: 'The paid order has no items.' })
       return
@@ -877,6 +938,10 @@ router.post('/orders/handbuilt', checkoutLimiter, async (req: Request, res: Resp
       throw err
     }
 
+    await decrementHandbuiltStock(req.tenantDb!.Product, order.items).catch((err) =>
+      console.error('[Store API] Failed to reduce hand-built stock', err),
+    )
+    cacheDelete(`catalog:${tenant.slug}:`)
     res.status(201).json({ success: true, order })
     req.tenantDb!.StoreEvent.create({ type: 'order_placed', path: '/checkout', sessionId: '' }).catch(() => undefined)
     const emailKey = (email && EMAIL_PATTERN.test(email) ? email : `${phoneDigits || paymentId}@orders.local`).toLowerCase()
@@ -1123,8 +1188,12 @@ router.put('/orders/:id/status', ...staffOfTenant, async (req: Request, res: Res
         { new: true }
       )
       if (claimed) {
-        for (const item of claimed.items) {
-          if (item.productId) await req.tenantDb!.Product.updateOne({ id: item.productId }, { $inc: { stockCount: item.quantity } })
+        if (isLiveHandbuiltTenant(req.tenant!)) {
+          await restoreHandbuiltStock(req.tenantDb!.Product, claimed.items)
+        } else {
+          for (const item of claimed.items) {
+            if (item.productId) await req.tenantDb!.Product.updateOne({ id: item.productId }, { $inc: { stockCount: item.quantity } })
+          }
         }
         res.json(claimed)
         return

@@ -536,7 +536,7 @@ function DashboardOverview({ onNavigate }: { onNavigate: (view: DashboardView) =
         </div>
         <div className="row" style={{ gap: 8 }}>
           <button type="button" className="btn btn-primary" onClick={() => onNavigate('products')}>
-            <Plus size={15} strokeWidth={2.5} /> Add product
+            <Plus size={15} strokeWidth={2.5} /> {tenant?.plan === 'enterprise' || tenant?.storefrontMode === 'handbuilt' ? 'Manage stock' : 'Add product'}
           </button>
         </div>
       </div>
@@ -766,6 +766,7 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
   const { products, addProduct, updateProduct, deleteProduct } = useDashboardProducts()
   const { tenant, patchTenant } = useTenant()
   const isTemplate = isTemplateStore(tenant)
+  const handBuilt = tenant?.plan === 'enterprise' || tenant?.storefrontMode === 'handbuilt'
   const [showModal, setShowModal] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
@@ -798,6 +799,10 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
   }, [products, filterCategory, searchQuery])
 
   const handleOpenAdd = () => {
+    if (handBuilt) {
+      onToast('This store uses the products on its connected site. Update stock on those products.')
+      return
+    }
     setEditingProduct(null)
     setShowModal(true)
   }
@@ -808,6 +813,7 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
   }
 
   const handleDuplicate = async (product: Product) => {
+    if (handBuilt) return
     const nextId = Math.max(0, ...products.map((p) => p.id)) + 1
     const duplicated: Product = {
       ...product,
@@ -825,6 +831,7 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
   }
 
   const handleDelete = async (id: number, name: string) => {
+    if (handBuilt) return
     if (!window.confirm(`Are you sure you want to delete "${name}" from your store?`)) return
     try {
       await deleteProduct(id)
@@ -839,11 +846,15 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
       <div className="page-head">
         <div>
           <h1>Products</h1>
-          <p className="sub">{products.length} {products.length === 1 ? 'product' : 'products'} published · images, pricing, {isTemplate ? 'categories and options' : 'fabric tech, colours and sizes'}</p>
+          <p className="sub">{handBuilt
+            ? `${products.length} ${products.length === 1 ? 'product' : 'products'} from the connected site · update stock and sold-out status here`
+            : `${products.length} ${products.length === 1 ? 'product' : 'products'} published · images, pricing, ${isTemplate ? 'categories and options' : 'fabric tech, colours and sizes'}`}</p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={handleOpenAdd}>
-          <Plus size={15} strokeWidth={2.5} /> Add product
-        </button>
+        {!handBuilt && (
+          <button type="button" className="btn btn-primary" onClick={handleOpenAdd}>
+            <Plus size={15} strokeWidth={2.5} /> Add product
+          </button>
+        )}
       </div>
 
       {/* Product Table */}
@@ -869,8 +880,8 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
         {filteredProducts.length === 0 ? (
           <div className="empty">
             <Tag size={32} />
-            <p>{searchQuery ? `No matches for "${searchQuery}"` : 'Your store has no products yet.'}</p>
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleOpenAdd}>Add first product</button>
+            <p>{searchQuery ? `No matches for "${searchQuery}"` : handBuilt ? 'Products from the connected site will appear here.' : 'Your store has no products yet.'}</p>
+            {!handBuilt && <button type="button" className="btn btn-primary btn-sm" onClick={handleOpenAdd}>Add first product</button>}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -956,9 +967,9 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
                     {/* Actions */}
                     <td className="actions">
                       <div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => handleOpenEdit(product)} title="Edit">Edit</button>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDuplicate(product)} title="Duplicate">Copy</button>
-                        <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(product.id, product.name)} title="Delete">Del</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => handleOpenEdit(product)} title="Edit">{handBuilt ? (product.siteKind === 'bundle' ? 'View' : 'Update stock') : 'Edit'}</button>
+                        {!handBuilt && <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleDuplicate(product)} title="Duplicate">Copy</button>}
+                        {!handBuilt && <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDelete(product.id, product.name)} title="Delete">Del</button>}
                       </div>
                     </td>
                   </tr>
@@ -981,8 +992,8 @@ function ProductManager({ onToast }: { onToast: (msg: string) => void }) {
           onSave={async (savedProduct) => {
             try {
               if (editingProduct) {
-                await updateProduct(savedProduct.id, savedProduct)
-                onToast(`Updated "${savedProduct.name}" — live on your storefront.`)
+                await updateProduct(savedProduct.id, handBuilt ? { stockCount: savedProduct.stockCount } : savedProduct)
+                onToast(handBuilt ? `Updated stock for "${savedProduct.name}" on the connected site.` : `Updated "${savedProduct.name}" — live on your storefront.`)
               } else {
                 await addProduct(savedProduct)
                 onToast(`Published "${savedProduct.name}" to your storefront.`)
@@ -1261,6 +1272,78 @@ function ProductFormModal({
       document.body.style.overflow = prev
     }
   }, [])
+
+  const handBuilt = tenant?.plan === 'enterprise' || tenant?.storefrontMode === 'handbuilt'
+  if (handBuilt && product) {
+    const bundle = product.siteKind === 'bundle'
+    return createPortal(
+      <div className="product-form-shell" role="presentation">
+        <button type="button" className="product-form-backdrop" onClick={onClose} aria-label="Close dialog" />
+        <div className="product-form-modal" role="dialog" aria-modal="true" aria-labelledby="product-form-title">
+          <div className="drawer-head">
+            <div className="min-w-0">
+              <p className="eyebrow">Connected site product</p>
+              <h2 id="product-form-title" className="card-title">{product.name}</h2>
+            </div>
+            <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">✕</button>
+          </div>
+          <div className="product-form-body" style={{ padding: 20 }}>
+            <p className="muted small">{product.sizes?.join(', ') || 'Site product'} · {product.priceFormatted}</p>
+            {bundle ? (
+              <p className="callout product-form-hint" style={{ marginTop: 16 }}>
+                This bundle is sold out when any spice in it is sold out. Update the spice stocks to change it.
+              </p>
+            ) : (
+              <>
+                <label className="label" htmlFor="product-stock" style={{ marginTop: 16 }}>Quantity in stock</label>
+                <input
+                  id="product-stock"
+                  className="input"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={stockCount}
+                  onChange={(e) => setStockCount(e.target.value)}
+                />
+                <div className={`callout product-form-hint ${Number(stockCount) > 0 ? 'ok' : 'bad'}`}>
+                  {Number(stockCount) > 0
+                    ? `${Number(stockCount)} available. The connected site can sell this product.`
+                    : '0 stock shows as Sold out on the connected site.'}
+                </div>
+                {formError && <p className="small" style={{ color: 'var(--coral)' }}>{formError}</p>}
+              </>
+            )}
+          </div>
+          <div className="drawer-foot" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 16 }}>
+            <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
+            {!bundle && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={async () => {
+                  const stockNum = Math.max(0, Math.floor(Number(stockCount)))
+                  if (!Number.isFinite(stockNum)) {
+                    setFormError('Enter a valid stock quantity (0 or more).')
+                    return
+                  }
+                  setSaving(true)
+                  try {
+                    await onSave({ ...product, stockCount: stockNum })
+                  } finally {
+                    setSaving(false)
+                  }
+                }}
+              >
+                {saving ? 'Saving…' : 'Save stock'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>,
+      document.body,
+    )
+  }
 
   // Portal to body so position:fixed is not trapped by .portal-view transform/animation.
   return createPortal(

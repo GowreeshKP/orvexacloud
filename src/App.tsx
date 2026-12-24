@@ -45,6 +45,9 @@ export interface Product {
   originalPrice?: number
   /** Units available. 0 = sold out on the storefront. */
   stockCount?: number
+  siteSlug?: string
+  siteKind?: 'product' | 'bundle' | ''
+  bundleItems?: string[]
   rating: number
   reviewsCount: number
   badge?: string
