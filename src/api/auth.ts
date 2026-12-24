@@ -127,8 +127,22 @@ function clearAuthTokens(): void {
     localStorage.removeItem(REFRESH_TOKEN_KEY)
     localStorage.removeItem(SELLER_TOKEN_KEY)
     localStorage.removeItem(ADMIN_TOKEN_KEY)
+    localStorage.removeItem(ADMIN_SESSION_KEY)
+    window.dispatchEvent(new Event('orvexa:admin-auth-lost'))
   } catch {
     // ignored
+  }
+}
+
+function readTokenPayload(token: string | null): { role?: string; exp?: number } | null {
+  if (!token) return null
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3) return null
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(base64)) as { role?: string; exp?: number }
+  } catch {
+    return null
   }
 }
 
@@ -140,17 +154,20 @@ async function rotateAccessToken(): Promise<string | null> {
   if (refreshInFlight) return refreshInFlight
 
   refreshInFlight = (async () => {
-    const storedRefresh = readRefreshToken()
-    if (!storedRefresh) return null
-
-    try {
-      const res = await fetch(`${apiRoot()}/auth/refresh`, {
+    const attempt = async (storedRefresh: string): Promise<string | null> => {
+      const res = await apiFetch('/auth/refresh', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken: storedRefresh }),
       })
 
+      // Rate limits and server faults are temporary. Keep the saved session.
+      if (res.status === 429 || res.status >= 500) return null
+
       if (!res.ok) {
+        const current = readRefreshToken()
+        // Another tab may already have rotated this one-time refresh token.
+        if (current && current !== storedRefresh) return attempt(current)
         clearAuthTokens()
         return null
       }
@@ -164,16 +181,7 @@ async function rotateAccessToken(): Promise<string | null> {
 
       if (data.refreshToken) writeRefreshToken(data.refreshToken)
 
-      const role = data.session?.role || (() => {
-        try {
-          const parts = String(newToken).split('.')
-          if (parts.length !== 3) return null
-          const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
-          return JSON.parse(atob(base64)).role as string | null
-        } catch {
-          return null
-        }
-      })()
+      const role = data.session?.role || readTokenPayload(String(newToken))?.role || null
 
       try {
         if (role === 'super_admin') {
@@ -186,6 +194,13 @@ async function rotateAccessToken(): Promise<string | null> {
       }
 
       return newToken as string
+    }
+
+    const storedRefresh = readRefreshToken()
+    if (!storedRefresh) return null
+
+    try {
+      return await attempt(storedRefresh)
     } catch {
       return null
     }
@@ -316,6 +331,11 @@ export const authService = {
     const slug = tenantSlug.trim().toLowerCase()
     let token = await this.getValidAdminToken()
     let backendData: any = null
+
+    if (!token) {
+      const message = 'Your Super Admin session expired. Sign in again.'
+      return { success: false, message, error: message, resetToken: '', resetUrl: '', ownerEmail: '' }
+    }
 
     try {
       let res = await fetch(`${apiRoot()}/admin/tenants/${slug}/trigger-password-reset`, {
@@ -476,6 +496,10 @@ export const authService = {
   ): Promise<{ success: boolean; message: string; error?: string }> {
     const slug = tenantSlug.trim().toLowerCase()
     let token = await this.getValidAdminToken()
+    if (!token) {
+      const message = 'Your Super Admin session expired. Sign in again.'
+      return { success: false, message, error: message }
+    }
 
     // 1. Update remote backend API if reachable
     try {
@@ -1119,8 +1143,9 @@ export const authService = {
   async getOwnerLoginLink(slug: string): Promise<{ url: string | null; revoked: boolean; error?: string }> {
     try {
       const token = await this.getValidAdminToken()
+      if (!token) return { url: null, revoked: false, error: 'Your Super Admin session expired. Sign in again.' }
       const response = await fetch(`${apiRoot()}/admin/tenants/${encodeURIComponent(slug)}/credentials`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        headers: { Authorization: `Bearer ${token}` },
       })
       if (response.ok) {
         const data = await response.json()
@@ -1145,11 +1170,12 @@ export const authService = {
   ): Promise<{ success: boolean; url?: string | null; revoked?: boolean; error?: string }> {
     try {
       const token = await this.getValidAdminToken()
+      if (!token) return { success: false, error: 'Your Super Admin session expired. Sign in again.' }
       const response = await fetch(`${apiRoot()}/admin/tenants/${encodeURIComponent(slug)}/owner-login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ action }),
       })
@@ -1168,10 +1194,16 @@ export const authService = {
 
   async getValidAdminToken(): Promise<string | null> {
     let token = this.getAdminToken()
-    if (!token || isTokenExpired(token)) {
+    if (!token || isTokenExpired(token) || readTokenPayload(token)?.role !== 'super_admin') {
       token = await this.refreshAdminToken()
     }
+    if (!token || isTokenExpired(token) || readTokenPayload(token)?.role !== 'super_admin') return null
     return token
+  },
+
+  /** True when a Super Admin refresh token is still stored and can restore the session. */
+  hasSuperAdminRefresh(): boolean {
+    return readTokenPayload(readRefreshToken())?.role === 'super_admin'
   },
 
   logoutAdmin() {

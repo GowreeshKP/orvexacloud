@@ -166,26 +166,39 @@ export default function AdminApp() {
   useEffect(() => {
     if (!session) return
     let cancelled = false
-    void (async () => {
+    const dropSession = () => {
+      authService.logoutAdmin()
+      setSession(null)
+    }
+    const check = async () => {
       const token = await authService.getValidAdminToken()
       if (cancelled || token) return
-      // No admin JWT: re-login in production. Skip /health probes (they were 429ing at the edge).
+      // A stored Super Admin refresh token can recover the session after a temporary API fault.
+      if (!DEMO_MODE && authService.hasSuperAdminRefresh()) return
       if (!DEMO_MODE) {
-        authService.logoutAdmin()
-        setSession(null)
+        dropSession()
         return
       }
       try {
         const health = await apiFetch('/health')
-        if (!cancelled && health.ok) {
-          authService.logoutAdmin()
-          setSession(null)
-        }
+        if (!cancelled && health.ok) dropSession()
       } catch {
         // API offline: keep a local demo session for UI work.
       }
-    })()
-    return () => { cancelled = true }
+    }
+    const onAuthLost = () => {
+      if (!cancelled) dropSession()
+    }
+    void check()
+    window.addEventListener('orvexa:admin-auth-lost', onAuthLost)
+    window.addEventListener('focus', check)
+    const timer = window.setInterval(check, 30000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      window.removeEventListener('orvexa:admin-auth-lost', onAuthLost)
+      window.removeEventListener('focus', check)
+    }
   }, [session])
 
   const handleLogout = () => {

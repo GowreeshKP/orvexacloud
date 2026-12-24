@@ -13,11 +13,20 @@ type AdminLogin = {
 
 async function adminRequest(path: string, init: RequestInit = {}) {
   const token = await authService.getValidAdminToken()
+  if (!token) {
+    return {
+      res: new Response(JSON.stringify({ error: 'Your Super Admin session expired. Sign in again.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+      body: { error: 'Your Super Admin session expired. Sign in again.' },
+    }
+  }
   const res = await fetch(`${resolveApiBase()}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      Authorization: `Bearer ${token}`,
       ...init.headers,
     },
   })
