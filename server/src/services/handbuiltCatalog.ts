@@ -1,7 +1,7 @@
 import type { Model } from 'mongoose'
 import { planUsesHandBuiltSite } from '../config/plans.js'
 import type { IProduct } from '../models/tenant/Product.js'
-import type { IOrderItem } from '../models/tenant/Order.js'
+import type { IOrder, IOrderItem } from '../models/tenant/Order.js'
 
 export interface HandbuiltTenant {
   slug: string
@@ -294,6 +294,33 @@ export async function decrementHandbuiltStock(Product: Model<IProduct>, items: I
     }
   }
   await refreshBundleStock(Product)
+}
+
+/** Apply stock for paid hand-built orders that arrived before the tenant catalog was ready. */
+export async function reconcileHandbuiltOrders(Product: Model<IProduct>, Order: Model<IOrder>): Promise<void> {
+  const pending = await Order.find({
+    stockApplied: { $ne: true },
+    status: { $ne: 'Cancelled' },
+    'timeline.desc': { $regex: 'hand-built site' },
+  })
+  for (const order of pending) {
+    const items = await attachHandbuiltProductIds(
+      Product,
+      order.items.map((item) => ({
+        productId: item.productId,
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+        size: item.size,
+        image: item.image || '',
+      })),
+    )
+    if (!items.some((item) => item.productId)) continue
+    order.items = items
+    await decrementHandbuiltStock(Product, items)
+    order.stockApplied = true
+    await order.save()
+  }
 }
 
 export async function restoreHandbuiltStock(Product: Model<IProduct>, items: IOrderItem[]): Promise<void> {

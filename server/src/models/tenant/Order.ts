@@ -33,6 +33,8 @@ export interface IOrder extends Document {
   customerEmail?: string
   /** True once a cancellation has put the items back into stock (prevents double restock). */
   stockRestored?: boolean
+  /** True once a hand-built order has reduced tenant stock. */
+  stockApplied?: boolean
   shipping: number
   total: number
   paymentMethod: string
@@ -66,6 +68,7 @@ export const OrderSchema = new Schema<IOrder>(
     discountCode: { type: String, default: '' },
     customerEmail: { type: String, default: '' },
     stockRestored: { type: Boolean, default: false },
+    stockApplied: { type: Boolean, default: false },
     shipping: { type: Number, default: 0, min: 0 },
     total: { type: Number, required: true, min: 0 },
     paymentMethod: { type: String, default: 'UPI' },

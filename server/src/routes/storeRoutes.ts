@@ -15,6 +15,7 @@ import {
   decrementHandbuiltStock,
   handbuiltStockPayload,
   isLiveHandbuiltTenant,
+  reconcileHandbuiltOrders,
   restoreHandbuiltStock,
   syncHandbuiltCatalog,
 } from '../services/handbuiltCatalog.js'
@@ -132,6 +133,7 @@ router.get('/products', async (req: Request, res: Response) => {
     }
     if (isLiveHandbuiltTenant(req.tenant!)) {
       await syncHandbuiltCatalog(req.tenant!, req.tenantDb!.Product)
+      await reconcileHandbuiltOrders(req.tenantDb!.Product, req.tenantDb!.Order)
     }
     const [products, total] = await Promise.all([
       req.tenantDb!.Product.find(filter).sort(sort).skip(skip).limit(limit).lean(),
@@ -162,6 +164,7 @@ router.get('/handbuilt-stock', async (req: Request, res: Response) => {
       return
     }
     await syncHandbuiltCatalog(req.tenant!, req.tenantDb!.Product)
+    await reconcileHandbuiltOrders(req.tenantDb!.Product, req.tenantDb!.Order)
     res.setHeader('Cache-Control', 'no-store')
     res.json(await handbuiltStockPayload(req.tenantDb!.Product))
   } catch (err) {
@@ -870,6 +873,7 @@ router.post('/orders/handbuilt', checkoutLimiter, async (req: Request, res: Resp
 
     const rawItems = Array.isArray(paid.items) ? paid.items.slice(0, 50) : []
     await syncHandbuiltCatalog(tenant, req.tenantDb!.Product)
+    await reconcileHandbuiltOrders(req.tenantDb!.Product, req.tenantDb!.Order)
     const mappedItems = rawItems
       .filter((item: unknown) => isPlainObject(item))
       .map((item: Record<string, unknown>) => ({
@@ -938,9 +942,13 @@ router.post('/orders/handbuilt', checkoutLimiter, async (req: Request, res: Resp
       throw err
     }
 
-    await decrementHandbuiltStock(req.tenantDb!.Product, order.items).catch((err) =>
-      console.error('[Store API] Failed to reduce hand-built stock', err),
-    )
+    try {
+      await decrementHandbuiltStock(req.tenantDb!.Product, order.items)
+      order.stockApplied = true
+      await order.save()
+    } catch (err) {
+      console.error('[Store API] Failed to reduce hand-built stock', err)
+    }
     cacheDelete(`catalog:${tenant.slug}:`)
     res.status(201).json({ success: true, order })
     req.tenantDb!.StoreEvent.create({ type: 'order_placed', path: '/checkout', sessionId: '' }).catch(() => undefined)
@@ -1189,7 +1197,7 @@ router.put('/orders/:id/status', ...staffOfTenant, async (req: Request, res: Res
       )
       if (claimed) {
         if (isLiveHandbuiltTenant(req.tenant!)) {
-          await restoreHandbuiltStock(req.tenantDb!.Product, claimed.items)
+          if (claimed.stockApplied) await restoreHandbuiltStock(req.tenantDb!.Product, claimed.items)
         } else {
           for (const item of claimed.items) {
             if (item.productId) await req.tenantDb!.Product.updateOne({ id: item.productId }, { $inc: { stockCount: item.quantity } })
